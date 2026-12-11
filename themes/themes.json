@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "source": {
+    "repo": "anthonycaccese/240-MP",
+    "file": "Main.qml (themes object)",
+    "release": "v2026.09.14",
+    "release_commit": "38f507dbc777dc5121f6953475db881fc787000a",
+    "checked_against_main": "39f39a1062eb9497675c21bb40508a6cc8cd66cf",
+    "checked_on": "2026-12-11"
+  },
+  "default": {
+    "slug": "default",
+    "file": "240mp-default.tga"
+  },
+  "themes": [
+    {
+      "name": "Video 1",
+      "slug": "video-1",
+      "file": "240mp-video-1.tga",
+      "palette": {
+        "primary": "#FFFFFF",
+        "secondary": "#C2BFE4",
+        "tertiary": "#8480C9",
+        "surface": "#0A0094",
+        "accent": "#AECFFF"
+      }
+    },
+    {
+      "name": "Late Night",
+      "slug": "late-night",
+      "file": "240mp-late-night.tga",
+      "palette": {
+        "primary": "#FFFFFF",
+        "secondary": "#A1A1A1",
+        "tertiary": "#444444",
+        "surface": "#000000",
+        "accent": "#FFD900"
+      }
+    },
+    {
+      "name": "Synthwave",
+      "slug": "synthwave",
+      "file": "240mp-synthwave.tga",
+      "palette": {
+        "primary": "#FFFFFF",
+        "secondary": "#D48BFF",
+        "tertiary": "#7836B5",
+        "surface": "#12012B",
+        "accent": "#00E5FF"
+      }
+    },
+    {
+      "name": "Terminal",
+      "slug": "terminal",
+      "file": "240mp-terminal.tga",
+      "palette": {
+        "primary": "#4AF626",
+        "secondary": "#32A81B",
+        "tertiary": "#1A590E",
+        "surface": "#000000",
+        "accent": "#4AF626"
+      }
+    },
+    {
+      "name": "T-120",
+      "slug": "t-120",
+      "file": "240mp-t-120.tga",
+      "palette": {
+        "primary": "#000000",
+        "secondary": "#818181",
+        "tertiary": "#DF9C27",
+        "surface": "#FAF5E8",
+        "accent": "#EE442F"
+      }
+    },
+    {
+      "name": "Amber",
+      "slug": "amber",
+      "file": "240mp-amber.tga",
+      "palette": {
+        "primary": "#FFB000",
+        "secondary": "#B37B00",
+        "tertiary": "#B37B00",
+        "surface": "#000000",
+        "accent": "#FFEE11"
+      }
+    },
+    {
+      "name": "Kinescope",
+      "slug": "kinescope",
+      "file": "240mp-kinescope.tga",
+      "palette": {
+        "primary": "#FFFFFF",
+        "secondary": "#9E9E9E",
+        "tertiary": "#424242",
+        "surface": "#121212",
+        "accent": "#FFFFFF"
+      }
+    },
+    {
+      "name": "SMPTE ECR 1-1978",
+      "slug": "smpte-ecr-1-1978",
+      "file": "240mp-smpte-ecr-1-1978.tga",
+      "palette": {
+        "primary": "#BFBFBF",
+        "secondary": "#66BF66",
+        "tertiary": "#6666BF",
+        "surface": "#131313",
+        "accent": "#BF6666"
+      }
+    }
+  ],
+  "unsupported_to_default": [
+    "Custom"
+  ]
+}

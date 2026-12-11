@@ -58,6 +58,13 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 - 240-MP has a **Scripts module** (user scripts launched in `console` or `takeover` mode via `ScriptLauncher`/`DisplayHandoff`). Its exact script format has **not** been read yet; check the wiki page "Module: Scripts".
 - Discussion #131 ("Add 240-MP logo boot splash screen"): the maintainer said he'd explore it via the autostart script, is wary of changing OS-level behavior, and would offer manual setup instructions for non-autostart users. A commenter pointed to `rpi-splash-screen-support` and Plymouth.
 
+**Research update (2026-12-11), details and citations in `docs/RESEARCH-240MP.md`**
+- There are **8** built-in schemes. The 8th is `SMPTE ECR 1-1978`, which is missing from the wiki.
+- Named custom schemes live in `custom_color_schemes.json` and **can override a built-in name**.
+- `DATA_ROOT` env overrides the data dir.
+- Upstream **shipped this exact mechanism** (via `rpi-splash-screen-support` + `assets/images/boot-splash.tga`) in `12195e6`, then **removed it** in `14bd96d` as out of scope (discussion #210). This confirms the add-on approach and gives prior art for image sizing: 1920x1080 canvas, logo about 440x240, centred.
+- Scripts module format is known: `user_scripts/*.sh` + `.txt` sidecar, runs as the app user (no root).
+
 **rpi-splash-screen-support (raspberrypi/rpi-splash-screen-support)**
 - Static image, drawn early by the kernel. Requirements: **24-bit TGA, <= 1920x1080, <= 224 colors**.
 - Example ImageMagick conversion from its README: `convert logo.png -flip -colors 224 -depth 8 -type TrueColor -alpha off -compress none -define tga:bits-per-sample=8 logo.tga` (note `-flip`: TGA is bottom-up).
@@ -79,12 +86,12 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | U2 | `fullscreen_logo_name` can select **any** file baked into the initramfs, not only the default name | Core of the theme-switching trick (D2) |
 | U3 | Firmware files must be flat names in `/lib/firmware` (subdirectories may not resolve) | Naming scheme; we use flat `240mp-<slug>.tga` |
 | U4 | How the kernel positions/scales the image at composite 480i (NTSC) and PAL resolutions, and on HDMI | Decides image sizes and whether output profiles are needed |
-| U5 | The exact `color_scheme` strings for themes other than "Video 1" equal the display names | Mapping table; verify by switching each theme in the app and reading `config.json` |
-| U6 | `.path` units reliably fire when 240-MP saves `config.json` (it may write via atomic rename) | Primary trigger design; a shutdown/boot catch-up trigger covers misses |
-| U7 | Where the built-in theme palettes are defined in 240-MP source (QML/C++) | Needed to generate per-theme assets from palette values |
+| U5 | ~~The exact `color_scheme` strings equal the display names~~ **Resolved from source (2026-12-11):** display names, exact/case-sensitive. A spot-check on device is still worthwhile. See `docs/RESEARCH-240MP.md` | Mapping table |
+| U6 | `.path` units reliably fire when 240-MP saves `config.json`. **Source shows an in-place truncate+write, not an atomic rename**, so watch the file with `PathChanged=` and tolerate partial JSON. Timing still needs hardware testing | Primary trigger design; a shutdown/boot catch-up trigger covers misses |
+| U7 | ~~Where the built-in palettes are defined~~ **Resolved:** `Main.qml` `themes` object; 8 schemes, values in `themes/themes.json` | Asset generation |
 | U8 | Raspberry Pi OS Lite does not ship Plymouth; whether python3 is preinstalled | Phase 2 and installer preflight |
 | U9 | Hiding boot text fully also needs `loglevel`/`quiet`-style tuning and `console=tty1` handling that doesn't interfere with 240-MP's autostart (getty masked) | Clean boot appearance |
-| U10 | Whether 240-MP's source license is GPL-3.0 and whether its logo/art may be reused in a separate repo | Public release readiness |
+| U10 | 240-MP is **GPL-3.0** (only vs or-later unstated); no separate logo/trademark terms found. Whether to reuse the logo is still worth asking the maintainer | Public release readiness |
 
 ## 6. Phase 1 architecture
 
@@ -174,7 +181,14 @@ Because 240-MP's autostart service powers the Pi off on quit, the shutdown-time 
 
 ## 7. Theme mapping
 
-`themes/themes.json` (shape; palettes to be extracted from 240-MP source, see U7):
+**Now populated:** `themes/themes.json` holds all 8 built-in schemes with palettes, pinned to 240-MP `v2026.09.14`.
+
+**Mapping rules for the helper** (from source research):
+- Match `app.color_scheme` **exactly** (the app is case-sensitive).
+- If the name is `Custom`, or is defined in `custom_color_schemes.json` (which can shadow a built-in name), use default.
+- Missing key or missing/corrupt config: the app shows Video 1. We currently show default (D7); see open question 8.
+
+Original sketch (kept for reference):
 
 ```json
 {
@@ -266,6 +280,13 @@ For each of Pi 3B+ and Pi 4, on **composite NTSC** and **HDMI**:
 5. NTSC/PAL/HDMI output profiles needed? (D13)
 6. Can a Plymouth theme be chosen without an initramfs rebuild? (Phase 2)
 7. Distribution owner (repo name decided: `240mp-splash-screen`).
+8. For an unknown name or missing config the app itself renders **Video 1**. Should the splash match it (`video-1`) instead of `default`? `Custom`/custom-named schemes still go to default.
+9. What did the maintainer say in discussion #210 when removing the upstream splash? Read before going public.
+
+Answered 2026-12-11 (see `docs/RESEARCH-240MP.md`):
+- Q2: palettes are in `Main.qml`.
+- Q3: Scripts are `user_scripts/*.sh` + `.txt` sidecar and run as the app user.
+- Q4: GPL-3.0; no separate logo terms.
 
 ## 15. Suggested first tasks for Claude Code
 
