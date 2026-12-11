@@ -82,7 +82,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 
 | # | Assumption | Why it matters |
 |---|---|---|
-| U1 | `fullscreen_logo` is supported by the kernel on Pi 3B+ and Pi 4 and **draws on `vc4-fkms-v3d` composite and HDMI** | The whole of Phase 1 depends on it |
+| U1 | `fullscreen_logo` is supported by the kernel on Pi 3B+ and Pi 4 and **draws on `vc4-fkms-v3d` composite and HDMI**. **Update 2026-12-11:** RPi engineers say yes on HDMI and composite (Pi 0–3 composite only with HDMI unplugged; Pi 4 needs `enable_tvout=1`; Pi 5 HDMI only). **But users report boot hangs on 3B+ and Pi 4** (see `docs/RESEARCH-SPLASH-FAILURES.md`) | The whole of Phase 1 depends on it |
 | U2 | `fullscreen_logo_name` can select **any** file baked into the initramfs, not only the default name | Core of the theme-switching trick (D2) |
 | U3 | Firmware files must be flat names in `/lib/firmware` (subdirectories may not resolve) | Naming scheme; we use flat `240mp-<slug>.tga` |
 | U4 | How the kernel positions/scales the image at composite 480i (NTSC) and PAL resolutions, and on HDMI | Decides image sizes and whether output profiles are needed |
@@ -90,7 +90,10 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | U6 | `.path` units reliably fire when 240-MP saves `config.json`. **Source shows an in-place truncate+write, not an atomic rename**, so watch the file with `PathChanged=` and tolerate partial JSON. Timing still needs hardware testing | Primary trigger design; a shutdown/boot catch-up trigger covers misses |
 | U7 | ~~Where the built-in palettes are defined~~ **Resolved:** `Main.qml` `themes` object; 8 schemes, values in `themes/themes.json` | Asset generation |
 | U8 | Raspberry Pi OS Lite does not ship Plymouth; whether python3 is preinstalled | Phase 2 and installer preflight |
-| U9 | Hiding boot text fully also needs `loglevel`/`quiet`-style tuning and `console=tty1` handling that doesn't interfere with 240-MP's autostart (getty masked) | Clean boot appearance |
+| U9 | Hiding boot text fully also needs `loglevel`/`quiet`-style tuning and `console=tty1` handling that doesn't interfere with 240-MP's autostart (getty masked). **Known now:** `quiet` or `loglevel<=4` suppresses the splash entirely (240-MP's default cmdline has `loglevel=3`); any tty console overlays kernel text. Replaced by the cmdline test matrix in `docs/RESEARCH-SPLASH-FAILURES.md` | Clean boot appearance |
+| U11 | **Hang hypothesis:** removing `console=tty1` leaves no usable console when `serial0` doesn't resolve (no `enable_uart=1`), and the boot hangs (same `backtrace:` line as `console=null`) | Determines a safe cmdline; brick risk |
+| U12 | Raspberry Pi `tryboot` works on Pi 3B+ and Pi 4 and honours `cmdline=` in `tryboot.txt`, so a first splash boot can fall back automatically on power cycle | Brick-safe enablement |
+| U13 | Image size noticeably affects boot time (an upstream report saw +3.4 s kernel time with 1080p) | Image dimensions |
 | U10 | 240-MP is **GPL-3.0** (only vs or-later unstated); no separate logo/trademark terms found. Whether to reuse the logo is still worth asking the maintainer | Public release readiness |
 
 ## 6. Phase 1 architecture
@@ -281,7 +284,8 @@ For each of Pi 3B+ and Pi 4, on **composite NTSC** and **HDMI**:
 6. Can a Plymouth theme be chosen without an initramfs rebuild? (Phase 2)
 7. Distribution owner (repo name decided: `240mp-splash-screen`).
 8. For an unknown name or missing config the app itself renders **Video 1**. Should the splash match it (`video-1`) instead of `default`? `Custom`/custom-named schemes still go to default.
-9. What did the maintainer say in discussion #210 when removing the upstream splash? Read before going public.
+9. ~~What did the maintainer say in discussion #210?~~ **Answered:** users on a 3B+ and a Pi 4 got boot hangs or no splash; the maintainer couldn't reproduce and removed it as out of scope. See `docs/RESEARCH-SPLASH-FAILURES.md`.
+10. **Brick safety:** adopt `tryboot` for the first splash boot (if U12 holds), or rely on recovery instructions plus an installer self-test?
 
 Answered 2026-12-11 (see `docs/RESEARCH-240MP.md`):
 - Q2: palettes are in `Main.qml`.
@@ -291,7 +295,7 @@ Answered 2026-12-11 (see `docs/RESEARCH-240MP.md`):
 ## 15. Suggested first tasks for Claude Code
 
 1. Create the private repo (`240mp-splash-screen`) with the scaffolding-only initial commit (section 12) and place this document at `docs/PLAN.md`.
-2. On the 3B+, run the U1/U2/U4 experiments by hand with two test TGAs. This de-risks everything else; adjust the plan based on results before writing the helper.
+2. On the 3B+, run the U1/U2/U4 experiments by hand with two test TGAs, **plus the cmdline/console matrix and the U11/U12 checks** from `docs/RESEARCH-SPLASH-FAILURES.md`. Keep a card reader handy for recovery. This de-risks everything else; adjust the plan based on results before writing the helper.
 3. Read 240-MP source for the theme palettes (U7) and the Scripts module format; fill `themes.json`.
 4. Build `tools/build-assets.sh`, `tools/gen-hook.py`, and the first set of TGAs.
 5. Implement and unit-test `bin/240mp-splash-sync` (Python, stdlib only), especially the fallback and cmdline-editing paths.
