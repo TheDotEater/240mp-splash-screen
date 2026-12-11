@@ -1,0 +1,278 @@
+# 240-MP Boot Splash: Planning & Handoff
+
+> Handoff document for continuing this project in Claude Code. It captures the research, decisions, architecture, assumptions and test plan from the planning conversation. **Nothing has been built yet.** Treat everything under "Unverified" as a hypothesis to test on real hardware before relying on it.
+
+Last updated: 2026-12-11
+
+---
+
+## 1. Goal
+
+Build a custom, 240-MP-specific boot splash screen for Raspberry Pi, so the device shows a static image instead of scrolling boot text, and **the image matches the user's current 240-MP color scheme** (read from 240-MP's `config.json`).
+
+Primary targets: **Raspberry Pi 3B+ and Raspberry Pi 4**, both with composite (CRT) and HDMI output. Later models (Pi 5+) are best effort. The 3B+ is the development/test device; the Pi 4 is the real-world validation device.
+
+If the project never gets past Phase 1 (static, theme-aware image), that is still a success.
+
+## 2. Constraints & principles
+
+1. **Do not modify 240-MP.** The 240-MP maintainer wants the app self-contained and does not want features that modify the user's device. We assume **no integration support** from 240-MP and must work as an independent add-on.
+2. **Read-only access to 240-MP data.** We only read `~/.local/share/240-MP/config.json` (and `custom_color_scheme.json`). We never write there and never edit 240-MP's installed files or systemd units (`240mp.service` etc.).
+3. **Document where integration would help**, everywhere it would (see section 11), so a future conversation with the maintainer is easy.
+4. **Graceful degradation.** Any failure should end in the default splash or normal boot text, never a blank or unbootable device.
+5. **Retro/CRT first**, HDMI still supported.
+6. **Dependencies:** only what 240-MP's own installer already requires (see section 4).
+
+## 3. Decisions log
+
+| # | Decision | Notes |
+|---|---|---|
+| D1 | Phase 1 = static per-theme splash via kernel `fullscreen_logo` | Same mechanism as `raspberrypi/rpi-splash-screen-support`, reimplemented with attribution; we do not depend on that package |
+| D2 | Theme selection by rewriting one token (`fullscreen_logo_name=`) in `/boot/firmware/cmdline.txt` | No initramfs rebuild per theme change; all theme TGAs are baked into the initramfs once |
+| D3 | Reading `config.json` happens **after boot/at runtime** via a root helper, not inside the initramfs | The root FS (where `~/.local/share/240-MP` lives) is not mounted early enough |
+| D4 | Our own systemd units; **never** edit `240mp.service` | Earlier idea of `ExecStopPost` on 240-MP's unit was rejected |
+| D5 | Helper written in **Python 3, standard library only** | 240-MP's `install.sh` already requires python3 (`python3 -c "import sys, json; ..."` appears in it). No jq dependency |
+| D6 | Prebuilt TGAs ship in releases; ImageMagick is a build/dev-time tool only | Device needs only python3 + standard tooling |
+| D7 | **Default fallback splash** for unknown theme, unreadable/missing config, or unsupported Custom scheme | Always shown rather than an error state |
+| D8 | **Custom** color scheme falls back to default in v1 | On-device rendering would need ImageMagick and an initramfs rebuild; deferred |
+| D9 | **Installer gate:** refuse to install if 240-MP is not detected (`--force` overrides) | No dedicated "240-MP not detected" splash in v1; listed as future work |
+| D10 | Install via SSH script, same pattern as 240-MP | `bash <(curl -fsSL <release-url>/install.sh)`; release assets + `SHA256SUMS` |
+| D11 | Repo starts **private**; initial commit = scaffolding only; made public at first release | See section 12 |
+| D12 | Phase 2 = Plymouth backend (progress bar/animation); Phase 3 = integration via 240-MP's scripts module only | See sections 9 and 10 |
+| D13 | Output-profile question (NTSC/PAL/HDMI image sizes) is **deferred until test results** | One image per theme to start |
+| D14 | License decision deferred | Check 240-MP's license first (unconfirmed) |
+
+## 4. Verified facts (from reading project docs/source)
+
+**240-MP**
+- Retro VCR-style frontend; C++ Qt6 + QML; launches **mpv** as a subprocess. Targets Pi 3B/3B+/4/5, macOS ARM, SteamOS/Linux x86_64.
+- On Pi OS Lite there is no display server: Qt uses **EGLFS** directly on KMS/DRM. A `DisplayHandoff` class does VT switch + `drmDropMaster` when handing the screen to mpv/scripts, and restores afterward. Whatever Qt last drew stays on screen during a handoff.
+- Config path on Pi: `~/.local/share/240-MP/config.json`. Shape: `{"app": {"color_scheme": "Video 1"}, "modules": {...}}`. The value is a **display name** string.
+- Built-in color schemes (wiki, Customizations): **Video 1, Late Night, Synthwave, Terminal, T-120, Amber, Kinescope**, plus **Custom** (user file `custom_color_scheme.json` with `primary`, `secondary`, `tertiary`, `surface`, `accent`, each `#RRGGBB`).
+- Module logos are single-color `#ffffff` SVGs recolored by the active scheme.
+- Recommended `config.txt` already contains `disable_splash=1`, `auto_initramfs=1`, `disable_overscan=1`. Composite (NTSC) uses `enable_tvout=1`, `sdtv_mode=0`, `sdtv_aspect=1`. Pi 3/3B+/4 use `dtoverlay=vc4-fkms-v3d,cma-256` (fake KMS); Pi 5 uses full KMS.
+- Install: Raspberry Pi OS Lite 64-bit (Trixie), then `bash <(curl -fsSL https://github.com/anthonycaccese/240-mp/releases/latest/download/install.sh)`. Optional prompt: `Install systemd autostart service? [y/N]`. Autostart creates `240mp.service` (plus `240mp-terminal.service`, `/usr/local/bin/240mp-stop`) and masks `getty@tty1`. The service's `ExecStopPost=240mp-stop` powers the Pi off when the app quits.
+- Uninstall paths (useful for detection): `/opt/240mp`, `/usr/local/bin/240mp`, `/etc/systemd/system/240mp.service`.
+- Release assets include `install.sh`, tarballs, `SHA256SUMS`.
+- The `install.sh` uses `python3` for JSON parsing (so python3 is a de facto requirement). `jq` was not found in the docs.
+- 240-MP has a **Scripts module** (user scripts launched in `console` or `takeover` mode via `ScriptLauncher`/`DisplayHandoff`). Its exact script format has **not** been read yet; check the wiki page "Module: Scripts".
+- Discussion #131 ("Add 240-MP logo boot splash screen"): the maintainer said he'd explore it via the autostart script, is wary of changing OS-level behavior, and would offer manual setup instructions for non-autostart users. A commenter pointed to `rpi-splash-screen-support` and Plymouth.
+
+**rpi-splash-screen-support (raspberrypi/rpi-splash-screen-support)**
+- Static image, drawn early by the kernel. Requirements: **24-bit TGA, <= 1920x1080, <= 224 colors**.
+- Example ImageMagick conversion from its README: `convert logo.png -flip -colors 224 -depth 8 -type TrueColor -alpha off -compress none -define tga:bits-per-sample=8 logo.tga` (note `-flip`: TGA is bottom-up).
+- `configure-splash` (bash, run as root):
+  1. Copies the TGA to `/lib/firmware/logo.tga`.
+  2. Installs an initramfs hook to `/etc/initramfs-tools/hooks/splash-screen-hook.sh`. The hook's entire payload is `add_firmware <filename>` using `/usr/share/initramfs-tools/hook-functions`.
+  3. Runs `update-initramfs -k all -u`.
+  4. Edits `/boot/firmware/cmdline.txt`: backs it up to `cmdline.txt.bak` (only if no backup exists), strips `console=tty1`, `plymouth.ignore-serial-consoles` and `quiet`, and appends `fullscreen_logo=1 fullscreen_logo_name=logo.tga vt.global_cursor_default=0`.
+- This is a Raspberry Pi kernel/initramfs mechanism. Plymouth and this approach are effectively alternatives (the script removes Plymouth-related cmdline entries).
+
+**Other**
+- Raspberry Pi also published an unrelated early-boot splash for SPI/I2C displays (bootloader "splashasm"). Not relevant to composite/HDMI.
+
+## 5. Unverified assumptions (MUST be tested on hardware)
+
+| # | Assumption | Why it matters |
+|---|---|---|
+| U1 | `fullscreen_logo` is supported by the kernel on Pi 3B+ and Pi 4 and **draws on `vc4-fkms-v3d` composite and HDMI** | The whole of Phase 1 depends on it |
+| U2 | `fullscreen_logo_name` can select **any** file baked into the initramfs, not only the default name | Core of the theme-switching trick (D2) |
+| U3 | Firmware files must be flat names in `/lib/firmware` (subdirectories may not resolve) | Naming scheme; we use flat `240mp-<slug>.tga` |
+| U4 | How the kernel positions/scales the image at composite 480i (NTSC) and PAL resolutions, and on HDMI | Decides image sizes and whether output profiles are needed |
+| U5 | The exact `color_scheme` strings for themes other than "Video 1" equal the display names | Mapping table; verify by switching each theme in the app and reading `config.json` |
+| U6 | `.path` units reliably fire when 240-MP saves `config.json` (it may write via atomic rename) | Primary trigger design; a shutdown/boot catch-up trigger covers misses |
+| U7 | Where the built-in theme palettes are defined in 240-MP source (QML/C++) | Needed to generate per-theme assets from palette values |
+| U8 | Raspberry Pi OS Lite does not ship Plymouth; whether python3 is preinstalled | Phase 2 and installer preflight |
+| U9 | Hiding boot text fully also needs `loglevel`/`quiet`-style tuning and `console=tty1` handling that doesn't interfere with 240-MP's autostart (getty masked) | Clean boot appearance |
+| U10 | Whether 240-MP's source license is GPL-3.0 and whether its logo/art may be reused in a separate repo | Public release readiness |
+
+## 6. Phase 1 architecture
+
+### 6.1 How it works
+
+1. **Build time (dev machine/CI):** `tools/build-assets.sh` renders one TGA per theme from a master logo SVG and each theme's palette, plus a default.
+2. **Install time (on the Pi, via SSH script):** TGAs are copied to `/lib/firmware`, a hook with one `add_firmware` line per file is installed, the initramfs is rebuilt once, and `cmdline.txt` is updated with `fullscreen_logo=1`, `fullscreen_logo_name=<default>`, `vt.global_cursor_default=0` (and the conflicting entries are removed as `configure-splash` does).
+3. **Whenever the theme changes (runtime):** a root Python helper reads `app.color_scheme`, maps it to a splash file, and rewrites **only** the `fullscreen_logo_name=` token in `cmdline.txt` if it changed. Cmdline is on the FAT boot partition, so no initramfs rebuild is needed.
+4. **On next boot:** the kernel loads the named TGA from the initramfs and draws it.
+
+### 6.2 Repo layout (target)
+
+```
+240mp-splash-screen/
+  README.md
+  LICENSE                     (TBD, see D14)
+  .gitignore
+  docs/
+    PLAN.md                   (this document, trimmed)
+    DECISIONS.md
+    INTEGRATION-OPPORTUNITIES.md
+    TEST-PLAN.md
+  themes/
+    themes.json               theme display name -> slug, palette, output file
+  assets/
+    master-logo.svg
+    fallback/                 default art source
+  tools/
+    build-assets.sh           ImageMagick renderer (dev/CI only)
+    gen-hook.py               generates the initramfs hook from themes.json
+  hooks/
+    240mp-splash-hook.sh      generated; one add_firmware line per TGA
+  bin/
+    240mp-splash-sync         Python 3 helper (stdlib only)
+  systemd/
+    240mp-splash-sync.service
+    240mp-splash-sync.path
+  scripts/                    wrappers for 240-MP's Scripts module (format TBD)
+  install.sh
+  uninstall.sh (or install.sh --uninstall)
+  dist/                       build output, gitignored
+```
+
+### 6.3 Files on the Pi
+
+| Location | Contents |
+|---|---|
+| `/opt/240mp-splash/` | `240mp-splash-sync`, `themes.json`, version file |
+| `/etc/240mp-splash/splash.conf` | 240-MP username/home, active backend (`kernel-logo`), options |
+| `/lib/firmware/240mp-<slug>.tga` | Per-theme images (flat names) plus `240mp-default.tga` |
+| `/etc/initramfs-tools/hooks/240mp-splash` | Initramfs hook (distinct name so nothing clobbers it) |
+| `/boot/firmware/cmdline.txt` | Only `fullscreen_logo_name=` changes at runtime; one-time backup `cmdline.txt.240mp-splash.bak` |
+| `/etc/systemd/system/240mp-splash-sync.{service,path}` | Our units |
+
+### 6.4 The sync helper (`bin/240mp-splash-sync`)
+
+- Python 3, **standard library only**. Logs to the journal.
+- Inputs: `splash.conf` (to find the 240-MP user's data dir), `config.json` (`app.color_scheme`), `themes.json`, `custom_color_scheme.json` (only to detect Custom).
+- Mapping: case-insensitive match of `color_scheme` against `themes.json` names. **Anything else resolves to `default`:** missing/unreadable/invalid JSON, missing key, unknown name, `Custom`.
+- Verifies the chosen file is in its manifest of baked-in images before writing. Never writes a name that isn't in the initramfs.
+- Writes only if the value changed. Edits only the `fullscreen_logo_name=` token, keeps `cmdline.txt` a single line, writes atomically (temp file + replace), restores from backup on any validation failure.
+- Idempotent; safe to run any number of times; exits 0 on "nothing to do".
+
+### 6.5 Triggers (use both)
+
+1. **Path unit** watching `~/.local/share/240-MP/config.json` (and its directory) fires the helper when the app saves a theme change. Verify atomic-rename behavior (U6).
+2. **Catch-up trigger:** a oneshot service with `RemainAfterExit=yes` whose `ExecStart` syncs at boot and whose `ExecStop` syncs at shutdown/reboot. This covers missed path events and unclean situations. Verify ordering so `/boot/firmware` is still mounted and writable at stop.
+3. **Manual:** an "Apply boot splash now" script exposed through 240-MP's Scripts module (format TBD) and a plain CLI `240mp-splash-sync --now`.
+
+Because 240-MP's autostart service powers the Pi off on quit, the shutdown-time sync must complete reliably in that path; test it explicitly.
+
+### 6.6 Installer (`install.sh`)
+
+- Run as: `bash <(curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh)`. **This only works after the repo is public**; during development, `scp` or `git clone` to the 3B+ and run locally.
+- Release assets: `install.sh`, a tarball (helper, `themes.json`, prebuilt TGAs, units, hook), `SHA256SUMS`. The installer verifies checksums.
+- Preflight: running as root/sudo; Raspberry Pi OS Trixie-ish arm64; `python3` present; `/boot/firmware/cmdline.txt` exists; kernel/initramfs prerequisites.
+- **240-MP detection gate (D9):** look for `/opt/240mp`, `/usr/local/bin/240mp`, `/etc/systemd/system/240mp.service`. If none exist, abort before modifying anything, with a clear message. `--force` overrides.
+- Determine the 240-MP user: read `User=` from `240mp.service` (read-only); otherwise prompt.
+- `[y/N]` confirmation like 240-MP's installer. Idempotent; re-running updates. One-time `cmdline.txt` backup. `--uninstall` fully reverses: removes files, units and hook, rebuilds the initramfs, restores `cmdline.txt` from backup (or removes our tokens).
+
+### 6.7 Fallback layers
+
+1. **Install-time gate** (above) prevents installing without 240-MP.
+2. **Runtime default:** any doubt about the theme results in `240mp-default.tga`. This also covers a missing `config.json` or 240-MP being removed later.
+3. **Total failure:** if our setup is broken (missing TGA, failed hook, kernel lacks the feature) the system shows normal boot text. Never leave `cmdline.txt` referencing a file that isn't in the initramfs.
+4. *Future work:* a dedicated "240-MP not detected" splash (needs text rendering in the asset pipeline).
+
+## 7. Theme mapping
+
+`themes/themes.json` (shape; palettes to be extracted from 240-MP source, see U7):
+
+```json
+{
+  "default": { "slug": "default", "file": "240mp-default.tga" },
+  "themes": [
+    { "name": "Video 1",    "slug": "video-1",    "palette": { "primary": "", "secondary": "", "tertiary": "", "surface": "", "accent": "" } },
+    { "name": "Late Night", "slug": "late-night" },
+    { "name": "Synthwave",  "slug": "synthwave" },
+    { "name": "Terminal",   "slug": "terminal" },
+    { "name": "T-120",      "slug": "t-120" },
+    { "name": "Amber",      "slug": "amber" },
+    { "name": "Kinescope",  "slug": "kinescope" }
+  ],
+  "unsupported_to_default": ["Custom"]
+}
+```
+
+New 240-MP schemes appear over time (Amber and Kinescope were added in v2026.06.10), so the theme list must be easy to extend and an unrecognized name must always safely resolve to default.
+
+## 8. Asset pipeline & CRT notes
+
+- Render from `assets/master-logo.svg` plus each palette via ImageMagick (`tools/build-assets.sh`), then convert with the README command above (24-bit TGA, <= 224 colors, `-flip`, uncompressed).
+- The <= 224 colors limit suits the retro aesthetic. Flat colors compress well inside the initramfs, but an uncompressed 720x480x24-bit TGA is about 1 MB each, so test smaller dimensions (U4).
+- Keep logo content inside **title-safe margins** (roughly 10%); 240-MP's recommended config sets `disable_overscan=1`, so the CRT may crop edges.
+- Pre-compensate for non-square pixels. 240-MP's own CRT guidance uses `monitorpixelaspect=0.888889` for mpv.
+- Design each splash as the logo on that theme's **surface color** so the cut to the app's own background is less jarring (the first frame can't be matched without app support, see section 10).
+- **Output profiles (D13):** NTSC composite, PAL composite and HDMI may need different image sizes (e.g. `240mp-<theme>-ntsc.tga`). Decide after testing; the helper could infer the profile from `config.txt`.
+
+## 9. Phase 2 overview (progress bar / animation)
+
+- Add Plymouth as a **second backend** next to `kernel-logo`, selected by a `backend` setting in `splash.conf`; installer offers it as opt-in.
+- Reuse `themes.json`, the master logo and the sync trigger; extend `build-assets.sh` to render progress-bar and animation frames per theme.
+- **Hard part:** Plymouth theme selection likely requires an initramfs rebuild (`plymouth-set-default-theme -R`), because Plymouth's script plugin cannot (to our knowledge) read arbitrary files. Investigate whether a kernel parameter can select a theme, or ship one theme per color scheme and accept the rebuild time on theme change.
+- **Handoff to EGLFS:** Plymouth holds DRM master; it must be released before `240mp.service` starts (e.g. `plymouth quit --retain-splash` with proper ordering, implemented via our own drop-in or unit, not by editing 240-MP's). Test on `vc4-fkms-v3d` composite.
+- Lite probably doesn't ship Plymouth (verify with `dpkg -l plymouth`). `configure-splash` strips Plymouth-related cmdline entries, so the two backends are mutually exclusive.
+- Keep Phase 1 intact as the fallback. Design Phase 1 with a clean separation: *decide which theme* / *apply it*.
+
+## 10. Phase 3 and integration approach
+
+Without 240-MP support, integration is limited to:
+- **Scripts module wrappers** ("Apply boot splash now", "Boot splash status"); needs a read of the Scripts module's format first.
+- **Visual continuity** by designing splash art on the theme's surface color.
+
+### 11. Integration opportunities (to document in `docs/INTEGRATION-OPPORTUNITIES.md`)
+
+Places where official 240-MP support would improve things:
+- A stable **theme ID** in `config.json` instead of display names.
+- Exported **palettes and logo assets** (avoid extracting from source).
+- A **theme-changed hook/event** (replace the path unit).
+- A **first-frame match** so the app's first frame equals the splash (EGLFS keeps the last frame during handoff).
+- An **exit/shutdown splash**.
+- A **"ready" signal** to finish a progress bar at the true end of boot.
+- An **install prompt** in 240-MP's installer (the maintainer already floated autostart-script integration in discussion #131).
+- Support for rendering **Custom** schemes.
+
+## 12. Repo and release plan
+
+- **Private repo** until the first release is ready; then make it public.
+- **Initial commit: scaffolding only:** README stub, `.gitignore`, `LICENSE` placeholder (pending D14), empty directory skeleton with `.gitkeep` files, and `docs/PLAN.md` (this document). No working code in the first commit.
+- **Before going public:**
+  - Scan files and history for secrets and personal paths.
+  - Confirm 240-MP's license and whether its logo/art can be reused (U10); consider asking the maintainer.
+  - Choose a license (lean toward compatibility with 240-MP's).
+  - Add attribution for `raspberrypi/rpi-splash-screen-support` (mechanism and image requirements).
+  - Switch the installer docs to the `curl` one-liner once release assets exist.
+  - Verify uninstall fully reverses an install.
+- Releases mirror 240-MP's: tagged builds producing `install.sh`, a tarball and `SHA256SUMS`.
+
+## 13. Test plan (3B+ first, then Pi 4)
+
+For each of Pi 3B+ and Pi 4, on **composite NTSC** and **HDMI**:
+
+1. Baseline: install 240-MP with autostart using the documented `config.txt`; record the boot time and what is shown.
+2. **U1/U2:** manually bake two test TGAs into the initramfs; set `fullscreen_logo=1` and `fullscreen_logo_name=` to each; confirm the splash draws and that switching the name via `cmdline.txt` alone works without a rebuild.
+3. **U4:** record image placement/scaling at composite and HDMI; try several image sizes; check title-safe margins on the actual CRT.
+4. **U5:** switch each 240-MP theme in the app; capture the exact `color_scheme` string from `config.json`.
+5. **U6:** confirm the path unit fires on a theme change (atomic-rename check); confirm the boot/shutdown catch-up sync works, including through 240-MP's quit-powers-off path.
+6. Fallbacks: delete/corrupt `config.json`; set an unknown theme; set Custom; confirm the default splash appears. Remove 240-MP and confirm the installer gate; confirm `--force`.
+7. Uninstall: confirm `cmdline.txt`, initramfs, firmware files and units are restored/removed.
+8. Observe what text still flashes (kernel messages, systemd status, getty) and tune cmdline (U9).
+9. Timing: how long before the splash appears after power-on; how the cut to 240-MP looks.
+
+## 14. Open questions
+
+1. Is the `fullscreen_logo` kernel feature present and working on fkms Pi 3B+/4? (U1/U4)
+2. Where are the built-in palettes defined in 240-MP source? (U7)
+3. What is the Scripts module's file format and install location? (read the wiki page "Module: Scripts")
+4. 240-MP's license, and permission to reuse its logo art. (U10)
+5. NTSC/PAL/HDMI output profiles needed? (D13)
+6. Can a Plymouth theme be chosen without an initramfs rebuild? (Phase 2)
+7. Distribution owner (repo name decided: `240mp-splash-screen`).
+
+## 15. Suggested first tasks for Claude Code
+
+1. Create the private repo (`240mp-splash-screen`) with the scaffolding-only initial commit (section 12) and place this document at `docs/PLAN.md`.
+2. On the 3B+, run the U1/U2/U4 experiments by hand with two test TGAs. This de-risks everything else; adjust the plan based on results before writing the helper.
+3. Read 240-MP source for the theme palettes (U7) and the Scripts module format; fill `themes.json`.
+4. Build `tools/build-assets.sh`, `tools/gen-hook.py`, and the first set of TGAs.
+5. Implement and unit-test `bin/240mp-splash-sync` (Python, stdlib only), especially the fallback and cmdline-editing paths.
+6. Write the systemd units, `install.sh` (with the detection gate, backups, `--force`, `--uninstall`) and run the test plan.
+7. Write `docs/INTEGRATION-OPPORTUNITIES.md`, then prepare the public release checklist.
