@@ -20,4 +20,10 @@ The boot-image mechanism (kernel `fullscreen_logo` and initramfs firmware) follo
 
 ## License
 
-To be decided (see `LICENSE`).
+This project is licensed under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
+
+Bundled fonts keep their own licenses (see [assets/fonts/README.md](assets/fonts/README.md)):
+- **VCR OSD Mono** by Riciery Santos Leal: free font per its [dafont listing](https://www.dafont.com/vcr-osd-mono.font).
+- **GNU Unifont**: SIL Open Font License 1.1.
+
+`assets/logo.svg` is a placeholder. 240-MP's logo is not included.

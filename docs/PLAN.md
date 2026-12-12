@@ -40,7 +40,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | D11 | Repo starts **private**; initial commit = scaffolding only; made public at first release | See section 12 |
 | D12 | Phase 2 = Plymouth backend (progress bar/animation); Phase 3 = integration via 240-MP's scripts module only | See sections 9 and 10 |
 | D13 | Output-profile question (NTSC/PAL/HDMI image sizes) is **deferred until test results** | One image per theme to start |
-| D14 | License decision deferred | Check 240-MP's license first (unconfirmed) |
+| D14 | **GPL-3.0-or-later**, compatible with 240-MP's GPL-3.0 | Decided 2026-12-12. Source files get an `SPDX-License-Identifier: GPL-3.0-or-later` header. Bundled fonts keep their own licenses (D15). Reusing 240-MP's logo still needs the maintainer's OK (U10, D16) |
 | D15 | **Fonts:** VCR OSD Mono (primary) and GNU Unifont (fallback), the same fonts 240-MP uses. Bundled with their license files in `assets/fonts/` | Decided 2026-12-12. Rendering is build-time (D6), so the repo copy is the one actually used; fonts already on the device only matter if on-device rendering is added later (D8) |
 | D16 | **Stand-in logo** until the 240-MP maintainer approves reusing the real one (U10). It must match `logo.svg`'s format so swapping is a file replace: SVG, 44x24 viewBox, single solid `#ffffff` shape (recolored per theme) | Decided 2026-12-12. GPL-3.0 doesn't clearly cover the art. The user is sourcing the stand-in |
 
@@ -112,7 +112,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 ```
 240mp-splash-screen/
   README.md
-  LICENSE                     (TBD, see D14)
+  LICENSE                     GPL-3.0-or-later (D14)
   .gitignore
   docs/
     PLAN.md                   (this document, trimmed)
@@ -262,7 +262,7 @@ Places where official 240-MP support would improve things:
 - **Before going public:**
   - Scan files and history for secrets and personal paths.
   - Confirm 240-MP's license and whether its logo/art can be reused (U10); consider asking the maintainer.
-  - Choose a license (lean toward compatibility with 240-MP's).
+  - ~~Choose a license~~ GPL-3.0-or-later (D14).
   - Add attribution for `raspberrypi/rpi-splash-screen-support` (mechanism and image requirements).
   - Switch the installer docs to the `curl` one-liner once release assets exist.
   - Verify uninstall fully reverses an install.
