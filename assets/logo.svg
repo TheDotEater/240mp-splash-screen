@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PLACEHOLDER logo (PLAN D16): a pixel-art TV, not 240-MP's logo.
+     Replace this file with the real or sourced logo. Keep: 44x24 viewBox,
+     one solid #ffffff shape (recolored per theme at build time). -->
+<svg width="100%" height="100%" viewBox="0 0 44 24" version="1.1" xmlns="http://www.w3.org/2000/svg" style="fill-rule:evenodd;clip-rule:evenodd;">
+  <path d="M 5 2 L 39 2 L 39 3 L 40 3 L 40 19 L 39 19 L 39 20 L 5 20 L 5 19 L 4 19 L 4 3 L 5 3 Z M 8 5 L 8 17 L 36 17 L 36 5 Z M 10 20 L 14 20 L 14 22 L 10 22 Z M 30 20 L 34 20 L 34 22 L 30 22 Z" style="fill: rgb(255, 255, 255);"/>
+</svg>

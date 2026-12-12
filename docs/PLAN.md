@@ -33,14 +33,16 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | D4 | Our own systemd units; **never** edit `240mp.service` | Earlier idea of `ExecStopPost` on 240-MP's unit was rejected |
 | D5 | Helper written in **Python 3, standard library only** | 240-MP's `install.sh` already requires python3 (`python3 -c "import sys, json; ..."` appears in it). No jq dependency |
 | D6 | Prebuilt TGAs ship in releases; ImageMagick is a build/dev-time tool only | Device needs only python3 + standard tooling |
-| D7 | **Default fallback splash** for unknown theme, unreadable/missing config, or unsupported Custom scheme | Always shown rather than an error state |
-| D8 | **Custom** color scheme falls back to default in v1 | On-device rendering would need ImageMagick and an initramfs rebuild; deferred |
+| D7 | **Branded fallback splash** whenever the theme can't be determined or something breaks (unknown theme name, unreadable/corrupt config, helper error). Uses the **Video 1 palette** with the 240-MP logo, the text "240-MP Splash Screen", the GitHub repo URL and a short troubleshooting message | Decided 2026-12-12 (Q8). It is a notice to the user, not a silent substitute, so it must not appear on a healthy system (see Q11). Needs text rendering in the asset pipeline (section 8) |
+| D8 | **Custom** and named custom color schemes show the plain **`video-1`** splash in v1 (Q11) | On-device rendering would need ImageMagick and an initramfs rebuild; deferred |
 | D9 | **Installer gate:** refuse to install if 240-MP is not detected (`--force` overrides) | No dedicated "240-MP not detected" splash in v1; listed as future work |
 | D10 | Install via SSH script, same pattern as 240-MP | `bash <(curl -fsSL <release-url>/install.sh)`; release assets + `SHA256SUMS` |
 | D11 | Repo starts **private**; initial commit = scaffolding only; made public at first release | See section 12 |
 | D12 | Phase 2 = Plymouth backend (progress bar/animation); Phase 3 = integration via 240-MP's scripts module only | See sections 9 and 10 |
 | D13 | Output-profile question (NTSC/PAL/HDMI image sizes) is **deferred until test results** | One image per theme to start |
 | D14 | License decision deferred | Check 240-MP's license first (unconfirmed) |
+| D15 | **Fonts:** VCR OSD Mono (primary) and GNU Unifont (fallback), the same fonts 240-MP uses. Bundled with their license files in `assets/fonts/` | Decided 2026-12-12. Rendering is build-time (D6), so the repo copy is the one actually used; fonts already on the device only matter if on-device rendering is added later (D8) |
+| D16 | **Stand-in logo** until the 240-MP maintainer approves reusing the real one (U10). It must match `logo.svg`'s format so swapping is a file replace: SVG, 44x24 viewBox, single solid `#ffffff` shape (recolored per theme) | Decided 2026-12-12. GPL-3.0 doesn't clearly cover the art. The user is sourcing the stand-in |
 
 ## 4. Verified facts (from reading project docs/source)
 
@@ -100,7 +102,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 
 ### 6.1 How it works
 
-1. **Build time (dev machine/CI):** `tools/build-assets.sh` renders one TGA per theme from a master logo SVG and each theme's palette, plus a default.
+1. **Build time (dev machine/CI):** `tools/build-assets.sh` renders one TGA per theme from the logo SVG (`assets/logo.svg`) and each theme's palette, plus a default.
 2. **Install time (on the Pi, via SSH script):** TGAs are copied to `/lib/firmware`, a hook with one `add_firmware` line per file is installed, the initramfs is rebuilt once, and `cmdline.txt` is updated with `fullscreen_logo=1`, `fullscreen_logo_name=<default>`, `vt.global_cursor_default=0` (and the conflicting entries are removed as `configure-splash` does).
 3. **Whenever the theme changes (runtime):** a root Python helper reads `app.color_scheme`, maps it to a splash file, and rewrites **only** the `fullscreen_logo_name=` token in `cmdline.txt` if it changed. Cmdline is on the FAT boot partition, so no initramfs rebuild is needed.
 4. **On next boot:** the kernel loads the named TGA from the initramfs and draws it.
@@ -120,7 +122,8 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
   themes/
     themes.json               theme display name -> slug, palette, output file
   assets/
-    master-logo.svg
+    logo.svg                  stand-in until logo permission (D16)
+    fonts/                    VCR OSD Mono + Unifont and licenses (D15)
     fallback/                 default art source
   tools/
     build-assets.sh           ImageMagick renderer (dev/CI only)
@@ -153,7 +156,9 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 
 - Python 3, **standard library only**. Logs to the journal.
 - Inputs: `splash.conf` (to find the 240-MP user's data dir), `config.json` (`app.color_scheme`), `themes.json`, `custom_color_scheme.json` (only to detect Custom).
-- Mapping: case-insensitive match of `color_scheme` against `themes.json` names. **Anything else resolves to `default`:** missing/unreadable/invalid JSON, missing key, unknown name, `Custom`.
+- Mapping: **exact, case-sensitive** match of `color_scheme` against `themes.json` names (section 7).
+  - **`video-1`** (normal states, Q11): `config.json` missing, `app.color_scheme` key missing, `Custom`, or a name defined in `custom_color_schemes.json`.
+  - **`default`**, the branded fallback (D7): `config.json` present but unreadable or invalid after retries, unknown name, or any helper error.
 - Verifies the chosen file is in its manifest of baked-in images before writing. Never writes a name that isn't in the initramfs.
 - Writes only if the value changed. Edits only the `fullscreen_logo_name=` token, keeps `cmdline.txt` a single line, writes atomically (temp file + replace), restores from backup on any validation failure.
 - Idempotent; safe to run any number of times; exits 0 on "nothing to do".
@@ -178,9 +183,9 @@ Because 240-MP's autostart service powers the Pi off on quit, the shutdown-time 
 ### 6.7 Fallback layers
 
 1. **Install-time gate** (above) prevents installing without 240-MP.
-2. **Runtime default:** any doubt about the theme results in `240mp-default.tga`. This also covers a missing `config.json` or 240-MP being removed later.
+2. **Runtime fallback (D7):** any doubt about the theme results in `240mp-default.tga`, the branded notice splash (Video 1 palette, project name, repo URL, troubleshooting hint). This also covers 240-MP being removed later. Its text is baked in at build time, so it can't say *what* went wrong; the helper should log the reason where the troubleshooting text points.
 3. **Total failure:** if our setup is broken (missing TGA, failed hook, kernel lacks the feature) the system shows normal boot text. Never leave `cmdline.txt` referencing a file that isn't in the initramfs.
-4. *Future work:* a dedicated "240-MP not detected" splash (needs text rendering in the asset pipeline).
+4. *Future work:* a dedicated "240-MP not detected" splash. The text rendering it needs now arrives in v1 with the fallback splash, so this is cheaper than before.
 
 ## 7. Theme mapping
 
@@ -188,8 +193,9 @@ Because 240-MP's autostart service powers the Pi off on quit, the shutdown-time 
 
 **Mapping rules for the helper** (from source research):
 - Match `app.color_scheme` **exactly** (the app is case-sensitive).
-- If the name is `Custom`, or is defined in `custom_color_schemes.json` (which can shadow a built-in name), use default.
-- Missing key or missing/corrupt config: the app shows Video 1. We currently show default (D7); see open question 8.
+- If the name is `Custom`, or is defined in `custom_color_schemes.json` (which can shadow a built-in name), use `video-1` (D8, Q11).
+- Unknown name, corrupt config or helper error: use the branded fallback (D7, Q8 answered). The app shows Video 1 here, and the fallback keeps the Video 1 palette so it still fits.
+- Missing key or missing `config.json`: use `video-1` (Q11). These are normal states, not errors: 240-MP only writes `config.json` when a setting changes (`AppCore::setConfig` -> `saveConfig`), so a healthy fresh install has none.
 
 Original sketch (kept for reference):
 
@@ -213,17 +219,19 @@ New 240-MP schemes appear over time (Amber and Kinescope were added in v2026.06.
 
 ## 8. Asset pipeline & CRT notes
 
-- Render from `assets/master-logo.svg` plus each palette via ImageMagick (`tools/build-assets.sh`), then convert with the README command above (24-bit TGA, <= 224 colors, `-flip`, uncompressed).
+- **Logo format (D16):** `logo.svg` is pixel art on a 44x24 grid (11:6). Scale it by whole numbers so the pixel edges stay sharp. Unifont is also a bitmap font, so render it at multiples of 16 px.
+- Render from `assets/logo.svg` plus each palette via ImageMagick (`tools/build-assets.sh`), then convert with the README command above (24-bit TGA, <= 224 colors, `-flip`, uncompressed).
 - The <= 224 colors limit suits the retro aesthetic. Flat colors compress well inside the initramfs, but an uncompressed 720x480x24-bit TGA is about 1 MB each, so test smaller dimensions (U4).
 - Keep logo content inside **title-safe margins** (roughly 10%); 240-MP's recommended config sets `disable_overscan=1`, so the CRT may crop edges.
 - Pre-compensate for non-square pixels. 240-MP's own CRT guidance uses `monitorpixelaspect=0.888889` for mpv.
+- **Fallback splash text (D7):** "240-MP Splash Screen", the repo URL and a one-line troubleshooting hint, in Video 1 colors. Text must stay legible on a 240p/480i composite CRT: few words, large type, high contrast (`primary` or `accent` on `surface`), inside title-safe margins. Rendered once at build time, so the font must be bundled or pinned for reproducible builds. Keep the URL short.
 - Design each splash as the logo on that theme's **surface color** so the cut to the app's own background is less jarring (the first frame can't be matched without app support, see section 10).
 - **Output profiles (D13):** NTSC composite, PAL composite and HDMI may need different image sizes (e.g. `240mp-<theme>-ntsc.tga`). Decide after testing; the helper could infer the profile from `config.txt`.
 
 ## 9. Phase 2 overview (progress bar / animation)
 
 - Add Plymouth as a **second backend** next to `kernel-logo`, selected by a `backend` setting in `splash.conf`; installer offers it as opt-in.
-- Reuse `themes.json`, the master logo and the sync trigger; extend `build-assets.sh` to render progress-bar and animation frames per theme.
+- Reuse `themes.json`, the logo and the sync trigger; extend `build-assets.sh` to render progress-bar and animation frames per theme.
 - **Hard part:** Plymouth theme selection likely requires an initramfs rebuild (`plymouth-set-default-theme -R`), because Plymouth's script plugin cannot (to our knowledge) read arbitrary files. Investigate whether a kernel parameter can select a theme, or ship one theme per color scheme and accept the rebuild time on theme change.
 - **Handoff to EGLFS:** Plymouth holds DRM master; it must be released before `240mp.service` starts (e.g. `plymouth quit --retain-splash` with proper ordering, implemented via our own drop-in or unit, not by editing 240-MP's). Test on `vc4-fkms-v3d` composite.
 - Lite probably doesn't ship Plymouth (verify with `dpkg -l plymouth`). `configure-splash` strips Plymouth-related cmdline entries, so the two backends are mutually exclusive.
@@ -269,7 +277,7 @@ For each of Pi 3B+ and Pi 4, on **composite NTSC** and **HDMI**:
 3. **U4:** record image placement/scaling at composite and HDMI; try several image sizes; check title-safe margins on the actual CRT.
 4. **U5:** switch each 240-MP theme in the app; capture the exact `color_scheme` string from `config.json`.
 5. **U6:** confirm the path unit fires on a theme change (atomic-rename check); confirm the boot/shutdown catch-up sync works, including through 240-MP's quit-powers-off path.
-6. Fallbacks: delete/corrupt `config.json`; set an unknown theme; set Custom; confirm the default splash appears. Remove 240-MP and confirm the installer gate; confirm `--force`.
+6. Fallbacks: delete/corrupt `config.json`; set an unknown theme; confirm the branded fallback appears. Delete `config.json`, remove the key, set Custom and set a named custom scheme; confirm the plain `video-1` splash appears. Remove 240-MP and confirm the installer gate; confirm `--force`.
 7. Uninstall: confirm `cmdline.txt`, initramfs, firmware files and units are restored/removed.
 8. Observe what text still flashes (kernel messages, systemd status, getty) and tune cmdline (U9).
 9. Timing: how long before the splash appears after power-on; how the cut to 240-MP looks.
@@ -283,9 +291,12 @@ For each of Pi 3B+ and Pi 4, on **composite NTSC** and **HDMI**:
 5. NTSC/PAL/HDMI output profiles needed? (D13)
 6. Can a Plymouth theme be chosen without an initramfs rebuild? (Phase 2)
 7. Distribution owner (repo name decided: `240mp-splash-screen`).
-8. For an unknown name or missing config the app itself renders **Video 1**. Should the splash match it (`video-1`) instead of `default`? `Custom`/custom-named schemes still go to default.
+8. ~~Unknown name or missing config: `video-1` or `default`?~~ **Answered 2026-12-12:** a branded fallback in the Video 1 palette that doubles as a notice to the user (D7).
 9. ~~What did the maintainer say in discussion #210?~~ **Answered:** users on a 3B+ and a Pi 4 got boot hangs or no splash; the maintainer couldn't reproduce and removed it as out of scope. See `docs/RESEARCH-SPLASH-FAILURES.md`.
 10. **Brick safety:** adopt `tryboot` for the first splash boot (if U12 holds), or rely on recovery instructions plus an installer self-test?
+11. ~~**States that aren't errors:** the fallback is a notice, so which normal states should *not* show it?~~ **Answered 2026-12-12:** all of the cases below show plain `video-1`.
+    - Missing `config.json` / missing key: normal on a fresh 240-MP install (the file only appears after the first settings change). Show `video-1`, which matches the app exactly?
+    - `Custom` or a named custom scheme: the theme is known, but we can't render its palette in v1 (D8). Showing a troubleshooting notice there would suggest something is broken. Show `video-1`, or the fallback with wording that covers it?
 
 Answered 2026-12-11 (see `docs/RESEARCH-240MP.md`):
 - Q2: palettes are in `Main.qml`.
