@@ -210,6 +210,24 @@ def load_profiles():
     return profiles
 
 
+def image_name(name):
+    """Installed firmware name for an image: everything the kit installs starts with splashkit-."""
+    name = Path(name).name
+    return name if name.startswith("splashkit-") else "splashkit-" + name
+
+
+def with_image(profile, image):
+    """Return a copy of PROFILE that shows IMAGE instead of its own test image."""
+    if not image:
+        return profile
+    if not splash_image(profile):
+        raise KitError(f"profile {profile['id']} doesn't show a splash, so --image doesn't apply")
+    new = json.loads(json.dumps(profile))
+    new["cmdline"]["add"] = [f"fullscreen_logo_name={image_name(image)}" if a.startswith("fullscreen_logo_name=")
+                             else a for a in new["cmdline"]["add"]]
+    return new
+
+
 def get_profile(name):
     profiles = load_profiles()
     if name not in profiles:
@@ -387,6 +405,20 @@ def cmd_preflight(args, p=None):
     return 1 if problems else 0
 
 
+def install_extra_images(p, src):
+    """Copy built splash TGAs (e.g. dist/splash/*.tga) in as splashkit-<name>."""
+    files = sorted(src.glob("*.tga"))
+    if not files:
+        raise KitError(f"no .tga files in {src}")
+    for f in files:
+        head = f.read_bytes()[:18]
+        if len(head) < 18 or head[2] != 2 or head[16] not in (24, 32):
+            raise KitError(f"{f.name} is not an uncompressed 24/32-bit TGA")
+        dest = p.firmware / image_name(f.name)
+        shutil.copy2(f, dest)
+        print(f"  installed {dest.name}")
+
+
 def new_baseline(p):
     """Adopt the current cmdline.txt/config.txt as the originals (after a deliberate edit)."""
     if cmdline_markers(p.cmdline.read_text()) or "# splashkit profile" in p.config.read_text():
@@ -426,6 +458,8 @@ def cmd_setup(args, p=None):
     sys.path.insert(0, str(KIT_DIR))
     import make_test_tgas
     make_test_tgas.main([str(p.firmware)])
+    if getattr(args, "extra_images", None):
+        install_extra_images(p, Path(args.extra_images))
 
     p.hook.parent.mkdir(parents=True, exist_ok=True)
     p.hook.write_text(HOOK_SCRIPT)
@@ -475,7 +509,7 @@ def show_plan(cmdline_tokens, config_extra):
 def cmd_try(args, p=None):
     p = p or paths()
     require_root()
-    profile = get_profile(args.profile)
+    profile = with_image(get_profile(args.profile), getattr(args, "image", None))
     check_image(p, profile)
     state = load_state(p)
     if profile["risk"] == "may-hang" and not state.get("tryboot_confirmed") and not args.force:
@@ -503,7 +537,7 @@ def cmd_try(args, p=None):
 def cmd_apply(args, p=None):
     p = p or paths()
     require_root()
-    profile = get_profile(args.profile)
+    profile = with_image(get_profile(args.profile), getattr(args, "image", None))
     check_image(p, profile)
     if profile["risk"] == "may-hang" and not args.force:
         raise KitError(f"{profile['id']} may hang the boot. Applied directly, only the SD card reader "
@@ -743,6 +777,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("preflight").set_defaults(fn=cmd_preflight)
     sp = sub.add_parser("setup")
+    sp.add_argument("--extra-images", metavar="DIR",
+                    help="also install the .tga files in DIR (e.g. a copy of dist/splash) as splashkit-<name>")
     sp.add_argument("--new-baseline", action="store_true",
                     help="adopt the current cmdline.txt/config.txt as the originals "
                          "(after you edited them on purpose); the old backup is kept")
@@ -753,6 +789,8 @@ def main(argv=None):
         sp.add_argument("profile")
         sp.add_argument("--reboot", action="store_true", help="reboot straight away")
         sp.add_argument("--force", action="store_true", help="allow a may-hang profile")
+        sp.add_argument("--image", help="show this installed image instead of the profile's own, "
+                                        "e.g. 240mp-video-1.tga (installed by setup --extra-images)")
         sp.set_defaults(fn=fn)
     sub.add_parser("restore").set_defaults(fn=cmd_restore)
     sp = sub.add_parser("collect")

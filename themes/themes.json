@@ -8,9 +8,23 @@
     "checked_against_main": "39f39a1062eb9497675c21bb40508a6cc8cd66cf",
     "checked_on": "2026-12-11"
   },
+  "screen": {
+    "_comment": "Splash layout, kiosk style after 240-MP's app bar: logo (accent) with the title (primary) centred under it, and an optional footer (tertiary) where 240-MP shows its key hints. Sizes are pixels at 480 lines; set a text to \"\" or the object to null to hide it. After editing, run: python3 tools/build_assets.py (refreshes dist/preview/). See tools/README.md.",
+    "logo_cell": 6,
+    "title": {"text": "240-MP", "role": "primary", "size": 48, "space_before": 20},
+    "footer": {"text": "LOADING...", "role": "tertiary", "size": 16}
+  },
   "default": {
     "slug": "default",
-    "file": "240mp-default.tga"
+    "file": "240mp-default.tga",
+    "palette_from": "video-1",
+    "lines": [
+      {"text": "COULDN'T MATCH YOUR THEME", "role": "secondary", "size": 20, "space_before": 28},
+      {"text": "DETAILS: 240mp-splash-sync --status", "role": "secondary", "size": 16, "space_before": 8}
+    ],
+    "screen": {
+      "footer": {"text": "github.com/TheDotEater/240mp-splash-screen", "role": "tertiary", "size": 16}
+    }
   },
   "themes": [
     {

@@ -162,6 +162,32 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("restore first", out)
 
+    def test_extra_images_and_image_override(self):
+        src = Path(self.tmp.name) / "built"
+        src.mkdir()
+        (src / "240mp-video-1.tga").write_bytes(make_test_tgas.tga_bytes(make_test_tgas.render("A", 8, 8, make_test_tgas.PALETTES["video-1"])))
+        self.assertEqual(self.cli("setup", "--extra-images", str(src))[0], 0)
+        self.assertTrue((self.p.firmware / "splashkit-240mp-video-1.tga").exists())
+        self.p.state.write_text('{"tryboot_confirmed": true}')
+        self.assertEqual(self.cli("try", "candidate", "--image", "240mp-video-1.tga")[0], 0)
+        line = self.p.try_cmdline.read_text()
+        self.assertIn("fullscreen_logo_name=splashkit-240mp-video-1.tga", line)
+        self.assertNotIn("splashkit-a.tga", line)
+        self.assertIn("quiet", line.split())
+        code, out = self.cli("try", "candidate", "--image", "missing.tga")
+        self.assertEqual(code, 2)
+        self.assertIn("not installed", out)
+        code, out = self.cli("try", "tryboot-check", "--image", "240mp-video-1.tga")
+        self.assertEqual(code, 2)
+
+    def test_extra_images_rejects_non_tga(self):
+        src = Path(self.tmp.name) / "junk"
+        src.mkdir()
+        (src / "x.tga").write_bytes(b"not a tga at all, definitely not")
+        code, out = self.cli("setup", "--extra-images", str(src))
+        self.assertEqual(code, 2)
+        self.assertIn("not an uncompressed", out)
+
     def test_try_requires_setup(self):
         code, out = self.cli("try", "tryboot-check")
         self.assertEqual(code, 2)

@@ -33,7 +33,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | D4 | Our own systemd units; **never** edit `240mp.service` | Earlier idea of `ExecStopPost` on 240-MP's unit was rejected |
 | D5 | Helper written in **Python 3, standard library only** | 240-MP's `install.sh` already requires python3 (`python3 -c "import sys, json; ..."` appears in it). No jq dependency |
 | D6 | Prebuilt TGAs ship in releases; ImageMagick is a build/dev-time tool only | Device needs only python3 + standard tooling |
-| D7 | **Branded fallback splash** whenever the theme can't be determined or something breaks (unknown theme name, unreadable/corrupt config, helper error). Uses the **Video 1 palette** with the 240-MP logo, the text "240-MP Splash Screen", the GitHub repo URL and a short troubleshooting message | Decided 2026-12-12 (Q8). It is a notice to the user, not a silent substitute, so it must not appear on a healthy system (see Q11). Needs text rendering in the asset pipeline (section 8) |
+| D7 | **Branded fallback splash** whenever the theme can't be determined or something breaks (unknown theme name, unreadable/corrupt config, helper error). Uses the **Video 1 palette** and the same kiosk layout as the theme splashes (logo, "240-MP"), plus a short notice and troubleshooting line, with the GitHub repo URL in the footer. **Revised 2026-12-12:** 240-MP branding, not "240-MP Splash Screen" | Decided 2026-12-12 (Q8). It is a notice to the user, not a silent substitute, so it must not appear on a healthy system (see Q11). Needs text rendering in the asset pipeline (section 8) |
 | D8 | **Custom** and named custom color schemes show the plain **`video-1`** splash in v1 (Q11) | On-device rendering would need ImageMagick and an initramfs rebuild; deferred |
 | D9 | **Installer gate:** refuse to install if 240-MP is not detected (`--force` overrides) | No dedicated "240-MP not detected" splash in v1; listed as future work |
 | D10 | Install via SSH script, same pattern as 240-MP | `bash <(curl -fsSL <release-url>/install.sh)`; release assets + `SHA256SUMS` |
@@ -97,14 +97,14 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | U11 | **Hang hypothesis:** removing `console=tty1` leaves no usable console when `serial0` doesn't resolve (no `enable_uart=1`), and the boot hangs (same `backtrace:` line as `console=null`). **Confirmed on Pi 3B+ 2026-12-12:** with the UART off and `console=tty1` removed the boot hangs; with the UART on it boots. See `docs/HARDWARE-RESULTS.md` | Determines a safe cmdline; brick risk |
 | U12 | Raspberry Pi `tryboot` works on Pi 3B+ and Pi 4 and honours `cmdline=` in `tryboot.txt`, so a first splash boot can fall back automatically on power cycle. **Confirmed on Pi 3B+ 2026-12-12** (Rev 1.3, Trixie, kernel 6.18.60, firmware 2026-09-14): the `cmdline=` file named in `tryboot.txt` was used (hwtest `tryboot-check`). One-shot confirmed, and a power cycle out of a hang returns to the normal files. Still to check: the Pi 4 | Brick-safe enablement |
 | U14 | The splash stays on screen until 240-MP starts. **False on Pi 3B+ 2026-12-12:** the logo disappears when `vc4` (fkms) replaces the firmware framebuffer, about 14 s after the kernel starts, roughly 15 s before 240-MP appears. **Workaround works:** a userspace service redraws the image on `vc4drmfb` (16 bpp) right after the handover (hwtest `serial-uart-redraw`); after a fix, the image is back 80 ms after the handover, with a subtle rolling flicker (probably the CRT re-syncing) | Whether Phase 1 alone looks finished |
-| U13 | Image size noticeably affects boot time (an upstream report saw +3.4 s kernel time with 1080p) | Image dimensions |
+| U13 | Image size noticeably affects boot time. **Not for our images (2026-12-12):** all 9 flat-colour 720x480 TGAs add 20 KB to the compressed initramfs; no measurable boot-time change (an upstream report saw +3.4 s kernel time with 1080p) | Image dimensions |
 | U10 | 240-MP is **GPL-3.0** (only vs or-later unstated); no separate logo/trademark terms found. Whether to reuse the logo is still worth asking the maintainer | Public release readiness |
 
 ## 6. Phase 1 architecture
 
 ### 6.1 How it works
 
-1. **Build time (dev machine/CI):** `tools/build-assets.sh` renders one TGA per theme from the logo SVG (`assets/logo.svg`) and each theme's palette, plus a default.
+1. **Build time (dev machine/CI):** `tools/build_assets.py` renders one TGA per theme from the logo SVG (`assets/logo.svg`) and each theme's palette, plus the branded fallback.
 2. **Install time (on the Pi, via SSH script):** TGAs are copied to `/lib/firmware`, a hook with one `add_firmware` line per file is installed, the initramfs is rebuilt once, and `cmdline.txt` is updated with `fullscreen_logo=1`, `fullscreen_logo_name=<default>`, `vt.global_cursor_default=0` (and the conflicting entries are removed as `configure-splash` does).
 3. **Whenever the theme changes (runtime):** a root Python helper reads `app.color_scheme`, maps it to a splash file, and rewrites **only** the `fullscreen_logo_name=` token in `cmdline.txt` if it changed. Cmdline is on the FAT boot partition, so no initramfs rebuild is needed.
 4. **On next boot:** the kernel loads the named TGA from the initramfs and draws it.
@@ -128,7 +128,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
     fonts/                    VCR OSD Mono + Unifont and licenses (D15)
     fallback/                 default art source
   tools/
-    build-assets.sh           ImageMagick renderer (dev/CI only)
+    build_assets.py           splash image builder (dev/CI only; ImageMagick for text)
     gen-hook.py               generates the initramfs hook from themes.json
   hooks/
     240mp-splash-hook.sh      generated; one add_firmware line per TGA
@@ -224,18 +224,25 @@ New 240-MP schemes appear over time (Amber and Kinescope were added in v2026.06.
 ## 8. Asset pipeline & CRT notes
 
 - **Logo format (D16):** `logo.svg` is pixel art on a 44x24 grid (11:6). Scale it by whole numbers so the pixel edges stay sharp. Unifont is also a bitmap font, so render it at multiples of 16 px.
-- Render from `assets/logo.svg` plus each palette via ImageMagick (`tools/build-assets.sh`), then convert with the README command above (24-bit TGA, <= 224 colors, `-flip`, uncompressed).
+- **Built by `tools/build_assets.py` (2026-12-12):**
+  - The logo is rasterised exactly in Python, one viewBox unit per cell. ImageMagick 6's SVG renderer shifted fractional edges of the real logo, so it isn't used for the logo.
+  - ImageMagick renders only the text (VCR OSD Mono, no anti-aliasing: 2 colours) and the preview PNGs.
+  - Python writes the TGA itself, in the format proven on the 3B+: top-down rows with the top-left flag, so no `-flip`.
+  - Output goes to `dist/splash/`, with `manifest.json` and `SHA256SUMS`. `dist/preview/` holds square-pixel previews.
+  - Builds are reproducible (no timestamps).
+- **Defaults:** 720x480, pixel aspect 8:9 (NTSC at 4:3), so logo cells are 9x8 and text is widened 9/8; theme images are the `accent` logo on `surface`. PAL would be `--height 576 --pixel-aspect 16:15` (D13).
 - The <= 224 colors limit suits the retro aesthetic. Flat colors compress well inside the initramfs, but an uncompressed 720x480x24-bit TGA is about 1 MB each, so test smaller dimensions (U4).
 - Keep logo content inside **title-safe margins** (roughly 10%); 240-MP's recommended config sets `disable_overscan=1`, so the CRT may crop edges.
 - Pre-compensate for non-square pixels. 240-MP's own CRT guidance uses `monitorpixelaspect=0.888889` for mpv.
-- **Fallback splash text (D7):** "240-MP Splash Screen", the repo URL and a one-line troubleshooting hint, in Video 1 colors. Text must stay legible on a 240p/480i composite CRT: few words, large type, high contrast (`primary` or `accent` on `surface`), inside title-safe margins. Rendered once at build time, so the font must be bundled or pinned for reproducible builds. Keep the URL short.
+- **Splash layout (2026-12-12), kiosk style after 240-MP's app bar:** logo (`accent`) centred with "240-MP" (`primary`) under it, and an optional footer (`tertiary`, 16 px, 50 px from the bottom) where 240-MP shows its key hints. It currently says "LOADING..."; credits or the repo link are alternatives, and the footer could carry animation after the handover (section 9). The layout lives in `themes.json` -> `screen`.
+- **Fallback splash text (D7):** the notice lines and the repo URL (in the footer), in Video 1 colors. Text must stay legible on a 240p/480i composite CRT: few words, large type, high contrast (`primary` or `accent` on `surface`), inside title-safe margins. Rendered once at build time, so the font must be bundled or pinned for reproducible builds. Keep the URL short.
 - Design each splash as the logo on that theme's **surface color** so the cut to the app's own background is less jarring (the first frame can't be matched without app support, see section 10).
 - **Output profiles (D13):** NTSC composite, PAL composite and HDMI may need different image sizes (e.g. `240mp-<theme>-ntsc.tga`). Decide after testing; the helper could infer the profile from `config.txt`.
 
 ## 9. Phase 2 overview (progress bar / animation)
 
 - Add Plymouth as a **second backend** next to `kernel-logo`, selected by a `backend` setting in `splash.conf`; installer offers it as opt-in.
-- Reuse `themes.json`, the logo and the sync trigger; extend `build-assets.sh` to render progress-bar and animation frames per theme.
+- Reuse `themes.json`, the logo and the sync trigger; extend `tools/build_assets.py` to render progress-bar and animation frames per theme.
 - **Hard part:** Plymouth theme selection likely requires an initramfs rebuild (`plymouth-set-default-theme -R`), because Plymouth's script plugin cannot (to our knowledge) read arbitrary files. Investigate whether a kernel parameter can select a theme, or ship one theme per color scheme and accept the rebuild time on theme change.
 - **Handoff to EGLFS:** Plymouth holds DRM master; it must be released before `240mp.service` starts (e.g. `plymouth quit --retain-splash` with proper ordering, implemented via our own drop-in or unit, not by editing 240-MP's). Test on `vc4-fkms-v3d` composite.
 - Lite probably doesn't ship Plymouth (verify with `dpkg -l plymouth`). `configure-splash` strips Plymouth-related cmdline entries, so the two backends are mutually exclusive.
@@ -317,7 +324,7 @@ Answered 2026-12-11 (see `docs/RESEARCH-240MP.md`):
 1. Create the private repo (`240mp-splash-screen`) with the scaffolding-only initial commit (section 12) and place this document at `docs/PLAN.md`.
 2. On the 3B+, run the U1/U2/U4 experiments by hand with two test TGAs, **plus the cmdline/console matrix and the U11/U12 checks** from `docs/RESEARCH-SPLASH-FAILURES.md`. Keep a card reader handy for recovery. This de-risks everything else; adjust the plan based on results before writing the helper. **Tooling ready (2026-12-12):** `hwtest/` (`splashkit.py`, procedure in `hwtest/README.md`). Risky profiles run via tryboot once U12 passes.
 3. Read 240-MP source for the theme palettes (U7) and the Scripts module format; fill `themes.json`.
-4. Build `tools/build-assets.sh`, `tools/gen-hook.py`, and the first set of TGAs.
+4. Build `tools/build_assets.py` (done 2026-12-12), `tools/gen-hook.py`, and the first set of TGAs.
 5. Implement and unit-test `bin/240mp-splash-sync` (Python, stdlib only), especially the fallback and cmdline-editing paths.
 6. Write the systemd units, `install.sh` (with the detection gate, backups, `--force`, `--uninstall`) and run the test plan.
 7. Write `docs/INTEGRATION-OPPORTUNITIES.md`, then prepare the public release checklist.

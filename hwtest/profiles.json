@@ -91,6 +91,18 @@
       "expect": "Splash A from ~5 s, a brief flicker at the handover (~19 s), then splash A again until 240-MP starts. Note how long the flicker lasts."
     },
     {
+      "id": "candidate",
+      "tests": ["U9", "U14"],
+      "risk": "may-hang",
+      "title": "Likely product settings: serial console only, quiet, quieter systemd/udev, redraw after the handover",
+      "cmdline": {
+        "remove": ["console=tty1", "quiet", "loglevel="],
+        "add": ["quiet", "systemd.show_status=false", "rd.systemd.show_status=false", "udev.log_level=3", "fullscreen_logo=1", "fullscreen_logo_name=splashkit-a.tga", "vt.global_cursor_default=0", "splashkit.redraw=1"]
+      },
+      "config": ["enable_uart=1"],
+      "expect": "Splash from ~5 s, a brief flicker at the handover, then the same splash until 240-MP; no text at any point. Use --image to show a real splash."
+    },
+    {
       "id": "serial-tty3",
       "tests": ["U11", "U9"],
       "risk": "may-hang",

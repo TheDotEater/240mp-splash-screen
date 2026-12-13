@@ -24,7 +24,7 @@ All commands run on the Pi, from the kit directory, as root.
 | `sudo ./splashkit.py preflight` | Checks the Pi and changes nothing |
 | `sudo ./splashkit.py setup` | Backs up `cmdline.txt` and `config.txt` to `/boot/firmware/splashkit-backup/` (with `RECOVERY.txt`), installs the test images A, B and C, adds an initramfs hook, rebuilds the initramfs, and installs the redraw service. Safe to run again; it keeps the first backup |
 | `./splashkit.py profiles` | Lists the test profiles |
-| `sudo ./splashkit.py try PROFILE [--reboot]` | Stages a profile for one tryboot boot |
+| `sudo ./splashkit.py try PROFILE [--image NAME] [--reboot]` | Stages a profile for one tryboot boot. `--image` swaps in an image installed with `setup --extra-images` |
 | `sudo ./splashkit.py collect` | After a boot: records which profile booted, saves logs and asks what you saw |
 | `sudo ./splashkit.py status` | Shows what's staged, applied and booted |
 | `sudo ./splashkit.py restore` | Puts the original boot files back and removes the tryboot files |
@@ -128,6 +128,41 @@ Copy the results to your computer, into this repo's `scratch/` directory (git ig
 ```
 scp 'pi@240mp.local:splashkit-results/*.tar.gz' scratch/
 ```
+
+## Testing real splash images
+
+To see the images from `tools/build_assets.py` on the CRT instead of the test images A, B and C:
+
+1. On your computer, build the images and copy them and the kit to the Pi:
+
+   ```
+   python3 tools/build_assets.py
+   scp -r dist/splash pi@240mp.local:~/splash-images
+   scp -r hwtest pi@240mp.local:~/
+   ```
+
+2. On the Pi, install them. This also refreshes the redraw service, and it keeps your original backup:
+
+   ```
+   cd ~/hwtest
+   sudo ./splashkit.py setup --extra-images ~/splash-images
+   ```
+
+   They're installed as `splashkit-<name>`, e.g. `splashkit-240mp-video-1.tga`, and `teardown` removes them with the rest.
+
+3. Boot any profile with a real image using `--image`. The `candidate` profile is the likeliest product configuration: serial console only, `quiet`, quieter systemd and udev, and the redraw after the handover.
+
+   ```
+   sudo ./splashkit.py try candidate --image 240mp-video-1.tga --reboot
+   # ...after it's back up:
+   sudo ./splashkit.py collect
+   ```
+
+   Other images to try: `240mp-default.tga` (the fallback), `240mp-amber.tga`, `240mp-t-120.tga` and so on. The name of the image you used is in `proc-cmdline.txt` in the results.
+
+The splash doesn't have to match 240-MP's current theme for this test. Choosing the matching image automatically is the sync helper's job, which isn't built yet.
+
+All the images together add about 9 MB (uncompressed) to the initramfs. Compare the kernel boot time with earlier runs: it's a first data point for U13.
 
 ## Changing config.txt or cmdline.txt yourself
 

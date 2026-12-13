@@ -28,6 +28,9 @@ Results from the `hwtest/` kit. Raw logs stay out of git (in `scratch/`); this f
 | serial-uart-loglevel4 | — | Not tested: the boot used the normal files even though `try ... --reboot` was used. It failed safe: a normal boot | Missed |
 | serial-uart-loglevel4 (re-run) | — | Same again: normal boot with text, normal files | **Missed again (2 of 2)** |
 | serial-uart, **HDMI also plugged in** | `ttyS0` only | **Everything went to HDMI**: splash A on the HDMI screen, no text, 240-MP on HDMI. Composite got nothing. Framebuffer was 1920x1080 | OK (5.8 + 25.7 s) |
+| candidate + `240mp-video-1.tga` (real image) | `ttyS0` only, `quiet`, quieter systemd/udev, redraw | Real Video 1 splash from ~5 s through to 240-MP, no text; "very seamless" | OK (4.4 + 25.2 s); redraw 30 ms after the handover |
+| candidate + `240mp-default.tga` | same | The fallback splash, no text | OK (4.3 + 23.8 s); redraw 36 ms |
+| candidate + `240mp-terminal.tga` | same | Terminal splash; "looks beautiful, very natural even with the handover". Shutdown showed the splash | OK (4.2 + 24.0 s); redraw 42 ms |
 | serial-uart-quiet | `ttyS0` only, `quiet` | **Splash A** until the handover, then black; no text (scrolling text seen first was the previous boot's shutdown, which had `console=tty1`) | OK, **kernel 4.3 s** |
 | serial-uart-quiet-userspace | `ttyS0` only, quieter systemd/udev | Splash A until the handover, then black; no text | OK (5.7 + 24.6 s) |
 
@@ -73,9 +76,15 @@ Results from the `hwtest/` kit. Raw logs stay out of git (in `scratch/`); this f
     - It failed safe. For the product: use `quiet`, not `loglevel=4`. Any tryboot-based install must check the marker before promoting settings.
 14. **Composite with HDMI connected (step 7):** the firmware picks HDMI at power-on and composite gets nothing, for the splash and for 240-MP alike. That's how the Pi 3B+ selects its output, not something this project controls. On HDMI the framebuffer is 1920x1080, so the 720x480 test image is drawn small in the centre.
 
+15. **Real images (built by `tools/build_assets.py`) work end to end** with the `candidate` profile: theme splashes and the fallback, aspect-corrected, legible on the CRT, with no text at any point. The redraw lands 30–42 ms after the handover.
+16. **U13, image size vs boot time: negligible for our images.**
+    - Adding all 9 real 720x480 TGAs (about 9 MB uncompressed) grew the compressed initramfs by 20 KB (`Freeing initrd memory` 16,092K → 16,112K).
+    - Flat colours compress to almost nothing. The upstream +3.4 s was a detailed 1080p image.
+    - Shipping every theme image in the initramfs (D2) is fine.
+17. **The `candidate` settings are faster than stock:** kernel 4.2–4.4 s against 5.7 s (thanks to `quiet`), and a total of about 28–29.5 s against 29.8 s for the baseline. The splash costs no boot time.
+
 ## Still to test
 
 - Optional: diagnose finding 13 (persistent journal, watch for a double boot).
-- U13 needs its own comparison: boot time with and without the test images in the initramfs (`teardown` versus `setup`).
 - What text `serial-tty3` showed, and where it came from.
 - The Pi 4.
