@@ -43,6 +43,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | D14 | **GPL-3.0-or-later**, compatible with 240-MP's GPL-3.0 | Decided 2026-12-12. Source files get an `SPDX-License-Identifier: GPL-3.0-or-later` header. Bundled fonts keep their own licenses (D15). Reusing 240-MP's logo still needs the maintainer's OK (U10, D16) |
 | D15 | **Fonts:** VCR OSD Mono (primary) and GNU Unifont (fallback), the same fonts 240-MP uses. Bundled with their license files in `assets/fonts/` | Decided 2026-12-12. Rendering is build-time (D6), so the repo copy is the one actually used; fonts already on the device only matter if on-device rendering is added later (D8) |
 | D16 | **Stand-in logo** until the 240-MP maintainer approves reusing the real one (U10). It must match `logo.svg`'s format so swapping is a file replace: SVG, 44x24 viewBox, single solid `#ffffff` shape (recolored per theme) | Decided 2026-12-12. GPL-3.0 doesn't clearly cover the art. The user is sourcing the stand-in |
+| D17 | **Composite is the primary target; HDMI is a possible future goal** | Decided 2026-12-12. Hardware testing covers composite; the HDMI-only setup (240-MP's "Option 2" config) is deferred |
 
 ## 4. Verified facts (from reading project docs/source)
 
@@ -93,8 +94,9 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | U7 | ~~Where the built-in palettes are defined~~ **Resolved:** `Main.qml` `themes` object; 8 schemes, values in `themes/themes.json` | Asset generation |
 | U8 | Raspberry Pi OS Lite does not ship Plymouth; whether python3 is preinstalled | Phase 2 and installer preflight |
 | U9 | Hiding boot text fully also needs `loglevel`/`quiet`-style tuning and `console=tty1` handling that doesn't interfere with 240-MP's autostart (getty masked). **Known now:** `quiet` or `loglevel<=4` suppresses the splash entirely (240-MP's default cmdline has `loglevel=3`); any tty console overlays kernel text. Replaced by the cmdline test matrix in `docs/RESEARCH-SPLASH-FAILURES.md` | Clean boot appearance |
-| U11 | **Hang hypothesis:** removing `console=tty1` leaves no usable console when `serial0` doesn't resolve (no `enable_uart=1`), and the boot hangs (same `backtrace:` line as `console=null`) | Determines a safe cmdline; brick risk |
-| U12 | Raspberry Pi `tryboot` works on Pi 3B+ and Pi 4 and honours `cmdline=` in `tryboot.txt`, so a first splash boot can fall back automatically on power cycle | Brick-safe enablement |
+| U11 | **Hang hypothesis:** removing `console=tty1` leaves no usable console when `serial0` doesn't resolve (no `enable_uart=1`), and the boot hangs (same `backtrace:` line as `console=null`). **Confirmed on Pi 3B+ 2026-12-12:** with the UART off and `console=tty1` removed the boot hangs; with the UART on it boots. See `docs/HARDWARE-RESULTS.md` | Determines a safe cmdline; brick risk |
+| U12 | Raspberry Pi `tryboot` works on Pi 3B+ and Pi 4 and honours `cmdline=` in `tryboot.txt`, so a first splash boot can fall back automatically on power cycle. **Confirmed on Pi 3B+ 2026-12-12** (Rev 1.3, Trixie, kernel 6.18.60, firmware 2026-09-14): the `cmdline=` file named in `tryboot.txt` was used (hwtest `tryboot-check`). One-shot confirmed, and a power cycle out of a hang returns to the normal files. Still to check: the Pi 4 | Brick-safe enablement |
+| U14 | The splash stays on screen until 240-MP starts. **False on Pi 3B+ 2026-12-12:** the logo disappears when `vc4` (fkms) replaces the firmware framebuffer, about 14 s after the kernel starts, roughly 15 s before 240-MP appears. **Workaround works:** a userspace service redraws the image on `vc4drmfb` (16 bpp) right after the handover (hwtest `serial-uart-redraw`); after a fix, the image is back 80 ms after the handover, with a subtle rolling flicker (probably the CRT re-syncing) | Whether Phase 1 alone looks finished |
 | U13 | Image size noticeably affects boot time (an upstream report saw +3.4 s kernel time with 1080p) | Image dimensions |
 | U10 | 240-MP is **GPL-3.0** (only vs or-later unstated); no separate logo/trademark terms found. Whether to reuse the logo is still worth asking the maintainer | Public release readiness |
 
@@ -136,6 +138,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
     240mp-splash-sync.service
     240mp-splash-sync.path
   scripts/                    wrappers for 240-MP's Scripts module (format TBD)
+  hwtest/                     Pi 3B+ hardware test kit (splashkit.py, profiles, test TGAs)
   install.sh
   uninstall.sh (or install.sh --uninstall)
   dist/                       build output, gitignored
@@ -176,6 +179,7 @@ Because 240-MP's autostart service powers the Pi off on quit, the shutdown-time 
 - Run as: `bash <(curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh)`. **This only works after the repo is public**; during development, `scp` or `git clone` to the 3B+ and run locally.
 - Release assets: `install.sh`, a tarball (helper, `themes.json`, prebuilt TGAs, units, hook), `SHA256SUMS`. The installer verifies checksums.
 - Preflight: running as root/sudo; Raspberry Pi OS Trixie-ish arm64; `python3` present; `/boot/firmware/cmdline.txt` exists; kernel/initramfs prerequisites.
+- **Required: `auto_initramfs=1` in `config.txt`.** Without it the firmware loads no initramfs, so the splash TGAs never load and the splash silently does nothing. 240-MP's recommended configs include it, but hand-written configs may not (found on the test 3B+, 2026-12-12). The installer must check for it, and also check that an initramfs in `/boot/firmware` matches the running kernel. Turning it on adds an initramfs to every boot; doing that safely means `update-initramfs -u -k all` first. Open: should the installer add the line itself (with confirmation, covered by the brick-safety plan, Q10) or stop and explain?
 - **240-MP detection gate (D9):** look for `/opt/240mp`, `/usr/local/bin/240mp`, `/etc/systemd/system/240mp.service`. If none exist, abort before modifying anything, with a clear message. `--force` overrides.
 - Determine the 240-MP user: read `User=` from `240mp.service` (read-only); otherwise prompt.
 - `[y/N]` confirmation like 240-MP's installer. Idempotent; re-running updates. One-time `cmdline.txt` backup. `--uninstall` fully reverses: removes files, units and hook, rebuilds the initramfs, restores `cmdline.txt` from backup (or removes our tokens).
@@ -236,6 +240,11 @@ New 240-MP schemes appear over time (Amber and Kinescope were added in v2026.06.
 - **Handoff to EGLFS:** Plymouth holds DRM master; it must be released before `240mp.service` starts (e.g. `plymouth quit --retain-splash` with proper ordering, implemented via our own drop-in or unit, not by editing 240-MP's). Test on `vc4-fkms-v3d` composite.
 - Lite probably doesn't ship Plymouth (verify with `dpkg -l plymouth`). `configure-splash` strips Plymouth-related cmdline entries, so the two backends are mutually exclusive.
 - Keep Phase 1 intact as the fallback. Design Phase 1 with a clean separation: *decide which theme* / *apply it*.
+- **Exploratory note (2026-12-12, from the user; not being pursued yet): start animations at the DRM handover.**
+  - The kernel's static splash covers power-on to the `vc4` handover (~5–19 s on the 3B+, U14). Userspace can only draw after that point anyway.
+  - So a two-stage design fits: the static image shows immediately, then from the handover a progress bar, spinner or text appears over or beside it until 240-MP starts. That is acceptable to the user.
+  - The U14 redraw service (`hwtest/splashkit_redraw.py`) already runs at exactly this moment, so it could grow into the animation stage without Plymouth, writing frames to `/dev/fb0`.
+  - Alternatively Plymouth could start only after the handover, if it can be kept from suppressing the kernel logo.
 
 ## 10. Phase 3 and integration approach
 
@@ -306,7 +315,7 @@ Answered 2026-12-11 (see `docs/RESEARCH-240MP.md`):
 ## 15. Suggested first tasks for Claude Code
 
 1. Create the private repo (`240mp-splash-screen`) with the scaffolding-only initial commit (section 12) and place this document at `docs/PLAN.md`.
-2. On the 3B+, run the U1/U2/U4 experiments by hand with two test TGAs, **plus the cmdline/console matrix and the U11/U12 checks** from `docs/RESEARCH-SPLASH-FAILURES.md`. Keep a card reader handy for recovery. This de-risks everything else; adjust the plan based on results before writing the helper.
+2. On the 3B+, run the U1/U2/U4 experiments by hand with two test TGAs, **plus the cmdline/console matrix and the U11/U12 checks** from `docs/RESEARCH-SPLASH-FAILURES.md`. Keep a card reader handy for recovery. This de-risks everything else; adjust the plan based on results before writing the helper. **Tooling ready (2026-12-12):** `hwtest/` (`splashkit.py`, procedure in `hwtest/README.md`). Risky profiles run via tryboot once U12 passes.
 3. Read 240-MP source for the theme palettes (U7) and the Scripts module format; fill `themes.json`.
 4. Build `tools/build-assets.sh`, `tools/gen-hook.py`, and the first set of TGAs.
 5. Implement and unit-test `bin/240mp-splash-sync` (Python, stdlib only), especially the fallback and cmdline-editing paths.

@@ -1,0 +1,142 @@
+{
+  "_comment": [
+    "Hardware test profiles. Each one is a single cmdline.txt/config.txt combination.",
+    "cmdline.remove: 'key=' removes every token with that key; anything else removes that exact token.",
+    "cmdline.add: tokens appended. An added key=value replaces existing tokens with the same key, except console=.",
+    "config: lines added at the END of config.txt (or tryboot.txt) under an [all] section, so they override earlier settings such as an existing enable_uart=1.",
+    "risk: 'safe' keeps console=tty1, so a console always exists. 'may-hang' removes it (hypothesis U11).",
+    "Every generated cmdline also gets splashkit.profile=<id> and splashkit.via=<tryboot|direct> so collect can tell what actually booted.",
+    "Profiles are always built from the original files saved by setup, never stacked on each other."
+  ],
+  "profiles": [
+    {
+      "id": "tryboot-check",
+      "tests": ["U12"],
+      "risk": "safe",
+      "title": "Does tryboot work on this Pi, and does it honour cmdline= in tryboot.txt?",
+      "cmdline": {"remove": [], "add": []},
+      "config": [],
+      "expect": "Boots normally. collect should report via=tryboot. After a normal reboot the marker should be gone (tryboot is one-shot)."
+    },
+    {
+      "id": "splash-tty1",
+      "tests": ["U1", "U9"],
+      "risk": "safe",
+      "title": "Splash A with console=tty1 kept (the reported fix for the hang)",
+      "cmdline": {
+        "remove": ["quiet", "loglevel="],
+        "add": ["fullscreen_logo=1", "fullscreen_logo_name=splashkit-a.tga", "vt.global_cursor_default=0"]
+      },
+      "config": [],
+      "expect": "Boots. tty1 is the primary console here, so reports suggest no splash at all, or a splash with kernel text over it."
+    },
+    {
+      "id": "serial-only",
+      "tests": ["U11"],
+      "risk": "may-hang",
+      "title": "Splash A, console=serial0 only, UART forced off (what configure-splash produced on a Pi without enable_uart)",
+      "cmdline": {
+        "remove": ["console=tty1", "quiet", "loglevel="],
+        "add": ["fullscreen_logo=1", "fullscreen_logo_name=splashkit-a.tga", "vt.global_cursor_default=0"]
+      },
+      "config": ["enable_uart=0"],
+      "expect": "Hypothesis U11: HANGS at the splash (no console device). Power cycle to recover."
+    },
+    {
+      "id": "serial-uart",
+      "tests": ["U11", "U1"],
+      "risk": "may-hang",
+      "title": "Splash A, console=serial0 only, with enable_uart=1",
+      "cmdline": {
+        "remove": ["console=tty1", "quiet", "loglevel="],
+        "add": ["fullscreen_logo=1", "fullscreen_logo_name=splashkit-a.tga", "vt.global_cursor_default=0"]
+      },
+      "config": ["enable_uart=1"],
+      "expect": "Hypothesis U11: clean splash A, no text, boots to 240-MP."
+    },
+    {
+      "id": "serial-uart-b",
+      "tests": ["U2"],
+      "risk": "may-hang",
+      "title": "As serial-uart, but naming splash B (switching by cmdline only, no initramfs rebuild)",
+      "cmdline": {
+        "remove": ["console=tty1", "quiet", "loglevel="],
+        "add": ["fullscreen_logo=1", "fullscreen_logo_name=splashkit-b.tga", "vt.global_cursor_default=0"]
+      },
+      "config": ["enable_uart=1"],
+      "expect": "Splash B (amber, letter B) instead of A."
+    },
+    {
+      "id": "serial-uart-c",
+      "tests": ["U4", "U13"],
+      "risk": "may-hang",
+      "title": "As serial-uart, but naming the small 360x240 splash C",
+      "cmdline": {
+        "remove": ["console=tty1", "quiet", "loglevel="],
+        "add": ["fullscreen_logo=1", "fullscreen_logo_name=splashkit-c.tga", "vt.global_cursor_default=0"]
+      },
+      "config": ["enable_uart=1"],
+      "expect": "Splash C (green, letter C). Note its placement and size compared with A."
+    },
+    {
+      "id": "serial-uart-redraw",
+      "tests": ["U14"],
+      "risk": "may-hang",
+      "title": "As serial-uart, plus the redraw service: put splash A back after the vc4 handover",
+      "cmdline": {
+        "remove": ["console=tty1", "quiet", "loglevel="],
+        "add": ["fullscreen_logo=1", "fullscreen_logo_name=splashkit-a.tga", "vt.global_cursor_default=0", "splashkit.redraw=1"]
+      },
+      "config": ["enable_uart=1"],
+      "expect": "Splash A from ~5 s, a brief flicker at the handover (~19 s), then splash A again until 240-MP starts. Note how long the flicker lasts."
+    },
+    {
+      "id": "serial-tty3",
+      "tests": ["U11", "U9"],
+      "risk": "may-hang",
+      "title": "Splash A, console=serial0 plus console=tty3 (a tty that isn't on screen), UART forced off",
+      "cmdline": {
+        "remove": ["console=tty1", "quiet", "loglevel="],
+        "add": ["console=tty3", "fullscreen_logo=1", "fullscreen_logo_name=splashkit-a.tga", "vt.global_cursor_default=0"]
+      },
+      "config": ["enable_uart=0"],
+      "expect": "A console exists without enable_uart, so no hang. Unknown whether text appears on screen."
+    },
+    {
+      "id": "serial-uart-loglevel4",
+      "tests": ["U9"],
+      "risk": "may-hang",
+      "title": "As serial-uart, plus loglevel=4",
+      "cmdline": {
+        "remove": ["console=tty1", "quiet", "loglevel="],
+        "add": ["loglevel=4", "fullscreen_logo=1", "fullscreen_logo_name=splashkit-a.tga", "vt.global_cursor_default=0"]
+      },
+      "config": ["enable_uart=1"],
+      "expect": "No splash (kernel skips the logo at loglevel 4 and below)."
+    },
+    {
+      "id": "serial-uart-quiet",
+      "tests": ["U9"],
+      "risk": "may-hang",
+      "title": "As serial-uart, plus quiet",
+      "cmdline": {
+        "remove": ["console=tty1", "loglevel="],
+        "add": ["quiet", "fullscreen_logo=1", "fullscreen_logo_name=splashkit-a.tga", "vt.global_cursor_default=0"]
+      },
+      "config": ["enable_uart=1"],
+      "expect": "No splash."
+    },
+    {
+      "id": "serial-uart-quiet-userspace",
+      "tests": ["U9"],
+      "risk": "may-hang",
+      "title": "As serial-uart, plus quieter systemd/udev (kernel loglevel untouched)",
+      "cmdline": {
+        "remove": ["console=tty1", "quiet", "loglevel="],
+        "add": ["systemd.show_status=false", "rd.systemd.show_status=false", "udev.log_level=3", "fullscreen_logo=1", "fullscreen_logo_name=splashkit-a.tga", "vt.global_cursor_default=0"]
+      },
+      "config": ["enable_uart=1"],
+      "expect": "Clean splash A; compare any text with serial-uart."
+    }
+  ]
+}
