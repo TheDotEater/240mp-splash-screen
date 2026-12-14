@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# 240mp-splash-screen: catch-up sync after boot, in case a change was missed
+# (e.g. the power was cut before the shutdown sync ran). It runs late and at
+# idle priority instead of in the boot transaction, because 240mp.service is
+# ordered after multi-user.target and would otherwise wait for it.
+[Unit]
+Description=240-MP splash: catch-up sync after boot
+
+[Timer]
+OnBootSec=90s
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# 240mp-splash-screen: sync once more at shutdown or reboot, after 240-MP has
+# stopped. Covers every way down, including 240-MP's own Quit (its
+# ExecStopPost runs systemctl poweroff) and Reboot.
+#
+# Ordering: units stop in reverse start order. Before=240mp.service makes this
+# stop after 240-MP; RequiresMountsFor= makes it stop before /boot/firmware and
+# /var/lib are unmounted. Starting does nothing, so it never delays 240-MP.
+[Unit]
+Description=240-MP splash: match the boot splash to 240-MP's theme at shutdown
+RequiresMountsFor=/boot/firmware /var/lib
+Before=240mp.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+Environment=SPLASH_TRIGGER=shutdown
+ExecStop=/usr/bin/python3 -I /opt/240mp-splash/240mp-splash-sync
+TimeoutStopSec=5min
+
+[Install]
+WantedBy=multi-user.target

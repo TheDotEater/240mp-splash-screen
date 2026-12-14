@@ -200,6 +200,31 @@ class Run(unittest.TestCase):
         self.assertNotIn("converting now", out)
         self.assertEqual(self.fb.read_bytes(), self.splash_frame())
 
+    def test_waits_for_device_node_after_sysfs_name(self):
+        # Seen on the 3B+ 2026-12-14: sysfs said vc4drmfb 10 ms before /dev/fb0 existed.
+        write_sysfs(self.sysfs, "simple", bpp=32)
+        self.fb.unlink()
+
+        def handover():
+            write_sysfs(self.sysfs, "vc4drmfb")
+            threading.Timer(0.15, lambda: self.fb.write_bytes(bytes(720 * 2 * 480))).start()
+        threading.Timer(0.1, handover).start()
+        code, out = self.run_redraw("--no-blank")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("failed", out)
+        self.assertEqual(self.fb.read_bytes(), self.splash_frame())
+
+    def test_write_fb_retries_until_device_appears(self):
+        self.fb.unlink()
+        threading.Timer(0.1, lambda: self.fb.write_bytes(b"\0\0")).start()
+        redraw.write_fb(self.fb, b"ab", wait=2)
+        self.assertEqual(self.fb.read_bytes(), b"ab")
+
+    def test_write_fb_gives_up(self):
+        self.fb.unlink()
+        with self.assertRaises(FileNotFoundError):
+            redraw.write_fb(self.fb, b"ab", wait=0.05)
+
     def test_no_logo_on_cmdline(self):
         self.cmdline.write_text("quiet\n")
         code, out = self.run_redraw()

@@ -48,6 +48,9 @@ HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 PALETTE_KEYS = ("primary", "secondary", "tertiary", "surface", "accent")
 CONFIG_TRIES = 5          # config.json is rewritten in place, so it can be half-written
 CONFIG_RETRY_DELAY = 0.3  # seconds between tries
+MAX_PASSES = 5            # re-sync if 240-MP saves again while we run
+WATCHED = ("config.json", "custom_color_schemes.json")
+HISTORY = 10              # earlier syncs kept in status.json for --status
 
 
 class SyncError(Exception):
@@ -387,7 +390,7 @@ def write_json(path, data):
 
 def sync(p, dry_run=False):
     """Run one sync. Returns (exit code, status dict)."""
-    status = {"time": now(), "version": VERSION, "dry_run": dry_run}
+    status = {"time": now(), "version": VERSION, "dry_run": dry_run, "trigger": trigger()}
     try:
         conf = load_conf(p)
         prefix = conf.get("image_prefix", "")
@@ -452,12 +455,75 @@ def run_sync(p, dry_run):
     p.state_dir.mkdir(parents=True, exist_ok=True)
     with open(p.lock, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        code, status = sync(p)
-        try:
-            write_json(p.status, status)
-        except OSError as e:
-            log(f"couldn't save {p.status}: {e}")
+        # systemd folds a trigger that arrives while this unit is still running
+        # into the current run, so a save made mid-run would be missed. Sync
+        # again until 240-MP's files hold still.
+        for attempt in range(1, MAX_PASSES + 1):
+            before = watched_state(p)
+            code, status = sync(p)
+            if attempt > 1:
+                status["pass"] = attempt
+            save_status(p, status)
+            if watched_state(p) == before:
+                break
+            if attempt < MAX_PASSES:
+                log("240-MP's settings changed during the sync; syncing again")
+            else:
+                log(f"240-MP's settings still changing after {MAX_PASSES} passes; "
+                    "the next change or the shutdown sync will catch up")
     return code
+
+
+def trigger():
+    """What started this run: our shutdown unit sets SPLASH_TRIGGER; systemd sets
+    TRIGGER_UNIT for runs started by a .path or .timer unit."""
+    if os.environ.get("SPLASH_TRIGGER"):
+        return os.environ["SPLASH_TRIGGER"]
+    unit = os.environ.get("TRIGGER_UNIT", "")
+    if unit.endswith(".path"):
+        return "path (240-MP saved its settings)"
+    if unit.endswith(".timer"):
+        return "timer (catch-up after boot)"
+    return unit or "manual"
+
+
+def load_status(p):
+    """The saved status: the last sync, with up to HISTORY earlier ones under "history"."""
+    return json.loads(p.status.read_text())
+
+
+def save_status(p, status):
+    try:
+        prev = load_status(p)
+        history = [{k: v for k, v in prev.items() if k != "history"}] + prev.get("history", [])
+    except (OSError, ValueError, AttributeError):
+        history = []
+    try:
+        write_json(p.status, dict(status, history=history[:HISTORY]))
+    except OSError as e:
+        log(f"couldn't save {p.status}: {e}")
+
+
+def describe_sync(s):
+    what = s.get("image") or s.get("error") or ""
+    extra = f", pass {s['pass']}" if s.get("pass") else ""
+    return f"{s.get('time')}  {s.get('action')}  {what}  [{s.get('trigger', '?')}{extra}]"
+
+
+def watched_state(p):
+    """Stat fingerprints of 240-MP's files that decide the splash (None if missing)."""
+    try:
+        d = data_dir(p, load_conf(p))
+    except SyncError:
+        return None
+    state = []
+    for name in WATCHED:
+        try:
+            st = (d / name).stat()
+            state.append((st.st_ino, st.st_size, st.st_mtime_ns))
+        except OSError:
+            state.append(None)
+    return state
 
 
 # ---------------------------------------------------------------------------
@@ -468,7 +534,7 @@ def show_status(p, out=print):
     code = 0
     out(f"240mp-splash-sync {VERSION}")
     try:
-        last = json.loads(p.status.read_text())
+        last = load_status(p)
     except FileNotFoundError:
         last = None
         out("\nLast sync: none recorded yet")
@@ -483,9 +549,15 @@ def show_status(p, out=print):
             out(f"  splash chosen: {last['image']}")
         if last.get("reason"):
             out(f"  why:           {last['reason']}")
+        out(f"  started by:    {last.get('trigger', '?')}"
+            + (f" (pass {last['pass']})" if last.get("pass") else ""))
         if last.get("error"):
             out(f"  error:         {last['error']}")
             code = 1
+        if last.get("history"):
+            out("\nEarlier syncs (newest first):")
+            for s in last["history"]:
+                out("  " + describe_sync(s))
 
     out("\nNow:")
     try:

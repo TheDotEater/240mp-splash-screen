@@ -145,6 +145,40 @@ The splash followed each theme change. All three issues found are about the **wr
   - **Still to do:** more boots (a video capture would help), and checking Exit to Terminal and reboot again with the delay.
     - **Kit service not disabled:** `systemctl mask splashkit-redraw.service` fails because the kit's unit file is in `/etc/systemd/system`, so the kit's redraw also ran. That's harmless: it draws the same image and exits about 4 s after the handover. Use `disable` instead.
 
+## Pi 3B+, 2026-12-14: trigger units, first hand test
+
+**Path trigger (U6): works.** A theme change in 240-MP started the sync within the same second, and `cmdline.txt` changed to the new image. Changing another setting also started a sync, which reported "already set".
+
+**Stepping quickly through themes failed:** `240mp-splash-sync.service: Start request repeated too quickly`, then `Failed with result 'start-limit-hit'`.
+- **Cause:** systemd's default start limit is 5 starts in 10 s.
+- **Confirmed:** the `.path` unit failed with it and stopped watching (`Active: failed (Result: unit-start-limit-hit)` from 17:28:02). Without the fix, theme changes after a fast run of changes would only be caught at shutdown.
+- **A second gap, from reading systemd's behaviour:** a save made while a sync is running is folded into that run, so the last change could be missed.
+- **Fixed:**
+  - `StartLimitIntervalSec=0` on the service.
+  - The helper re-syncs (up to 5 passes) if `config.json` or `custom_color_schemes.json` changed during its run.
+- **Re-tested, works:** fast stepping ended with "changed … -> splashkit-240mp-late-night.tga", with no start-limit errors, and the path unit stayed `active (waiting)`.
+
+**Shutdown sync (step 3), with the path unit stopped:**
+- **Quit → power off: works.** After powering on, `--status` showed "changed" to Synthwave at 17:49:27, the shutdown time.
+- **`sudo reboot` over SSH: unclear.** (240-MP v2026.09.14 has no Reboot in its Quit menu; it was added on `main` 2026-10-16.) `--status` showed a single "unchanged" (Terminal) at 17:54:11. It kept only the last sync, so this could have been the timer's run after boot overwriting the shutdown sync's record.
+  - The journal isn't kept across boots on this Pi (`journalctl --list-boots` lists one boot).
+  - **Changed so** `status.json` keeps the last 10 syncs, each tagged with what started it: `SPLASH_TRIGGER=shutdown` from the shutdown unit, and systemd's `TRIGGER_UNIT` for path and timer runs.
+  - **Re-tested:**
+    - **Power off:** "changed → T-120 [shutdown]" at 18:02:27. Works.
+    - **`sudo reboot`:** the timer caught the change first ("changed → Amber [timer]" at 18:04:19, 90 s after boot). The shutdown sync then ran during the reboot (18:04:29, "unchanged"). So the shutdown unit does run on reboot and the timer works. A reboot where the shutdown sync itself writes still needs a theme change made after the timer has run.
+- **New: the handover failed on that `sudo reboot` boot.** The screen stayed blank from the vc4 handover until 240-MP. Cause, from the journal: a race at the handover.
+  - At uptime 12.88 sysfs already named fb0 `vc4drmfb`.
+  - At 12.89 opening `/dev/fb0` failed with "No such file or directory". The kernel creates the new device node a moment after publishing the name.
+  - The service crashed, so it never drew. The kit's redraw has the same race; it had always been lucky.
+  - **Fixed:** the handover now also waits for `/dev/fb0` to exist, and every framebuffer write retries for up to 2 s if the device is missing.
+  - **Re-tested:** several reboots, no failed handover.
+
+**Trigger tests completed:**
+- **Shutdown sync on `sudo reboot`:** the theme was changed after the timer had run, with the path unit stopped. Result: "changed → Synthwave [shutdown]" (18:21:15).
+- **Path unit:** a fast run of changes was followed once per second (18:14:59–18:15:02).
+- **Catch-up timer:** runs about 90 s after boot, only on boots that last that long.
+- **240-MP isn't delayed (step 5):** `systemd-analyze critical-chain 240mp.service` lists none of our units. 240-MP waits only on `multi-user.target` (19.2 s, behind NetworkManager and cloud-init).
+
 ## Still to test
 
 - **I1:** warm reboot vs power cycle (see above).

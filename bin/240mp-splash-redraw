@@ -21,6 +21,7 @@ Logs uptime stamps to stdout (the journal). Run by 240mp-splash-redraw.service.
 Uses only the Python 3 standard library and never fails loudly at boot.
 """
 import argparse
+import errno
 import re
 import struct
 import sys
@@ -114,6 +115,26 @@ def fb_info(sysfs):
     bpp = int((sysfs / "bits_per_pixel").read_text().strip())
     stride = int((sysfs / "stride").read_text().strip())
     return w, h, bpp, stride
+
+
+def write_fb(path, data, wait=2.0, poll=0.01):
+    """Write DATA to the framebuffer device, waiting up to WAIT seconds for it to exist.
+
+    At the handover the kernel removes /dev/fb0 with the firmware framebuffer
+    and creates the new one a moment after sysfs already shows the new name
+    (seen on a 3B+: sysfs at uptime 12.88, open failed at 12.89).
+    """
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            with open(path, "r+b", buffering=0) as f:
+                f.write(data)
+            return
+        except OSError as e:
+            if e.errno not in (errno.ENOENT, errno.ENODEV, errno.ENXIO) \
+                    or time.monotonic() >= deadline:
+                raise
+            time.sleep(poll)
 
 
 def image_from_cmdline(cmdline_text):
@@ -221,8 +242,11 @@ def watch_and_blank(args, blank):
                 since = time.monotonic()
                 log(f"splash replaced on screen; blanking in {args.blank_delay:g}s if it stays that way")
             elif time.monotonic() - since >= args.blank_delay:
-                with open(args.fb, "r+b", buffering=0) as f:
-                    f.write(blank)
+                try:
+                    write_fb(args.fb, blank)
+                except OSError as e:
+                    log(f"couldn't blank {args.fb}: {e}")
+                    return 1
                 log("240-MP is on screen; console framebuffer blanked")
                 return 0
         elif since is not None:
@@ -284,7 +308,7 @@ def main(argv=None):
             fb_name = (args.sysfs / "name").read_text().strip()
         except OSError:
             fb_name = None
-        if fb_name and "drm" in fb_name:
+        if fb_name and "drm" in fb_name and args.fb.exists():
             break
         time.sleep(args.poll)
     else:
@@ -299,15 +323,22 @@ def main(argv=None):
     frame = prepared[key]
 
     def draw(label):
-        with open(args.fb, "r+b", buffering=0) as f:
-            f.write(frame)
+        try:
+            write_fb(args.fb, frame)
+        except OSError as e:
+            log(f"{label} failed: {e}")
+            return False
         log(f"{label} drawn on {fb_w}x{fb_h} {bpp}bpp (stride {stride})")
+        return True
 
-    draw("first redraw")
+    drawn = draw("first redraw")
     start = time.monotonic()
     for t in (float(x) for x in args.repeat.split(",") if x.strip()):
         time.sleep(max(0.0, start + t - time.monotonic()))
-        draw(f"redraw at +{t}s")
+        drawn = draw(f"redraw at +{t}s") or drawn
+    if not drawn:
+        log("never managed to draw; giving up")
+        return 1
     if args.no_blank:
         return 0
     return watch_and_blank(args, bytes(len(frame)))

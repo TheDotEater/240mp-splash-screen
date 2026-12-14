@@ -207,6 +207,111 @@ class Choosing(FakeRoot):
             sync.read_config = real
 
 
+class History(FakeRoot):
+    def setUp(self):
+        super().setUp()
+        self.saved_env = {k: os.environ.pop(k, None) for k in ("SPLASH_TRIGGER", "TRIGGER_UNIT")}
+
+    def tearDown(self):
+        for k, v in self.saved_env.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+        super().tearDown()
+
+    def test_trigger_is_recorded(self):
+        for env, expected in (({}, "manual"),
+                              ({"TRIGGER_UNIT": "240mp-splash-sync.path"}, "path"),
+                              ({"TRIGGER_UNIT": "240mp-splash-sync.timer"}, "timer"),
+                              ({"SPLASH_TRIGGER": "shutdown"}, "shutdown")):
+            with self.subTest(expected):
+                os.environ.update(env)
+                self.run_sync()
+                self.assertTrue(self.status()["trigger"].startswith(expected))
+                for k in env:
+                    del os.environ[k]
+
+    def test_history_keeps_earlier_syncs_newest_first(self):
+        for name in ("Amber", "Terminal", "Synthwave"):
+            self.scheme(name)
+            self.run_sync()
+        st = self.status()
+        self.assertEqual(st["scheme"], "Synthwave")
+        self.assertEqual([h["scheme"] for h in st["history"]], ["Terminal", "Amber"])
+        self.assertNotIn("history", st["history"][0])
+
+    def test_history_is_capped(self):
+        for i in range(sync.HISTORY + 5):
+            self.scheme("Amber" if i % 2 else "Terminal")
+            self.run_sync()
+        self.assertEqual(len(self.status()["history"]), sync.HISTORY)
+
+    def test_status_shows_trigger_and_history(self):
+        os.environ["SPLASH_TRIGGER"] = "shutdown"
+        self.scheme("Amber")
+        self.run_sync()
+        del os.environ["SPLASH_TRIGGER"]
+        os.environ["TRIGGER_UNIT"] = "240mp-splash-sync.timer"
+        self.run_sync()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            sync.main(["--status"])
+        text = out.getvalue()
+        self.assertIn("started by:    timer", text)
+        self.assertIn("Earlier syncs (newest first):", text)
+        self.assertRegex(text, r"changed  240mp-amber.tga  \[shutdown\]")
+
+    def test_old_flat_status_file_is_accepted(self):
+        self.p.state_dir.mkdir(parents=True)
+        self.p.status.write_text(json.dumps({"time": "t", "action": "changed"}))
+        self.scheme("Amber")
+        self.run_sync()
+        self.assertEqual(self.status()["history"][0]["time"], "t")
+
+
+class Passes(FakeRoot):
+    def test_change_during_sync_triggers_another_pass(self):
+        self.scheme("Amber")
+        real_sync, calls = sync.sync, []
+
+        def sync_then_save(p, dry_run=False):
+            result = real_sync(p, dry_run)
+            calls.append(1)
+            if len(calls) == 1:           # 240-MP saves again while we run
+                self.scheme("Terminal")
+            return result
+        sync.sync = sync_then_save
+        try:
+            code, out = self.run_sync()
+        finally:
+            sync.sync = real_sync
+        self.assertEqual((code, len(calls)), (0, 2), out)
+        self.assertIn("syncing again", out)
+        self.assertEqual(self.cmdline_image(), "240mp-terminal.tga")
+        self.assertEqual(self.status()["scheme"], "Terminal")
+
+    def test_gives_up_after_max_passes(self):
+        self.scheme("Amber")
+        real_sync, n = sync.sync, [0]
+
+        def always_changing(p, dry_run=False):
+            n[0] += 1
+            self.config({"app": {"color_scheme": "Amber"}, "pad": "x" * n[0]})
+            return real_sync(p, dry_run)
+        sync.sync = always_changing
+        try:
+            code, out = self.run_sync()
+        finally:
+            sync.sync = real_sync
+        self.assertEqual(n[0], sync.MAX_PASSES)
+        self.assertIn("still changing", out)
+
+    def test_one_pass_when_nothing_changes(self):
+        self.scheme("Amber")
+        code, out = self.run_sync()
+        self.assertNotIn("syncing again", out)
+
+
 class Initramfs(FakeRoot):
     def test_image_missing_from_initramfs_uses_fallback(self):
         self.initramfs["initramfs8"].remove("240mp-amber.tga")

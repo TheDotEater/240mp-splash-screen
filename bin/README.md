@@ -38,7 +38,7 @@ Writes are atomic: the new file goes to a temp file and is then renamed into pla
 |---|---|
 | `/opt/240mp-splash/240mp-splash-sync`, `themes.json` | The program |
 | `/etc/240mp-splash/splash.conf` | Settings, written by the installer (see below) |
-| `/var/lib/240mp-splash/status.json` | The last decision, which `--status` reads |
+| `/var/lib/240mp-splash/status.json` | The last decision and the 10 before it, each with what started it (`shutdown`, `path`, `timer`, `manual`). `--status` reads it |
 | `/var/lib/240mp-splash/initramfs.json` | Which images each initramfs holds. Rebuilt automatically when an initramfs file changes |
 
 `splash.conf`:

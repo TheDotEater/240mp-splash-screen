@@ -179,6 +179,11 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 
 Because 240-MP's autostart service powers the Pi off on quit, the shutdown-time sync must complete reliably in that path; test it explicitly.
 
+**Implemented 2026-12-14** (`systemd/`, see `systemd/README.md`). It differs from the sketch above in three ways:
+- **The boot-time sync is a timer** (`240mp-splash-sync.timer`, 90 s after boot, idle priority), not the shutdown unit's `ExecStart`. `240mp.service` is `After=multi-user.target`, so a sync in the boot transaction would delay 240-MP. The shutdown unit's `ExecStart` is `/bin/true`.
+- **The path unit also watches `custom_color_schemes.json`**, since a custom scheme can override a built-in name. It's a template (`.path.in`), filled in from `data_dir` by the installer (D19).
+- **No `--now` flag:** a plain `240mp-splash-sync` run already syncs immediately.
+
 ### 6.6 Installer (`install.sh`)
 
 - Run as: `bash <(curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh)`. **This only works after the repo is public**; during development, `scp` or `git clone` to the 3B+ and run locally.

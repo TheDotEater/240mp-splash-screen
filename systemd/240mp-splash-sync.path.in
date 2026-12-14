@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# 240mp-splash-screen: re-sync when 240-MP saves its settings.
+# Template: the installer replaces @DATA_DIR@ with data_dir from
+# /etc/240mp-splash/splash.conf (240-MP's data folder; no spaces) and installs
+# the result as /etc/systemd/system/240mp-splash-sync.path.
+# 240-MP rewrites config.json in place (truncate + write, no rename), so
+# PathChanged= (fires when the writer closes the file) is the right trigger;
+# the helper still retries if it catches a half-written file. If the folder
+# doesn't exist yet (240-MP never run), systemd watches the nearest parent.
+[Unit]
+Description=240-MP splash: watch 240-MP's settings for theme changes
+
+[Path]
+PathChanged=@DATA_DIR@/config.json
+PathChanged=@DATA_DIR@/custom_color_schemes.json
+Unit=240mp-splash-sync.service
+
+[Install]
+WantedBy=multi-user.target

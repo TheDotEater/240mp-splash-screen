@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# 240mp-splash-screen: pick the next boot's splash for 240-MP's theme, once.
+# Started by 240mp-splash-sync.path (240-MP saved its settings) and
+# 240mp-splash-sync.timer (catch-up after boot). See bin/240mp-splash-sync.
+[Unit]
+Description=240-MP splash: match the boot splash to 240-MP's theme
+RequiresMountsFor=/boot/firmware /var/lib
+# Stepping through themes saves config.json faster than systemd's default start
+# limit (5 in 10 s). Hitting it fails this unit and also the .path unit, which
+# then stops watching. Runs are short and the helper takes a lock, so no limit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/240mp-splash/240mp-splash-sync
+# Never compete with 240-MP for the CPU or the SD card.
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+# A kernel update means re-checking every initramfs with lsinitramfs (slow on a 3B+).
+TimeoutStartSec=5min
