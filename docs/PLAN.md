@@ -44,6 +44,9 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | D15 | **Fonts:** VCR OSD Mono (primary) and GNU Unifont (fallback), the same fonts 240-MP uses. Bundled with their license files in `assets/fonts/` | Decided 2026-12-12. Rendering is build-time (D6), so the repo copy is the one actually used; fonts already on the device only matter if on-device rendering is added later (D8) |
 | D16 | **Stand-in logo** until the 240-MP maintainer approves reusing the real one (U10). It must match `logo.svg`'s format so swapping is a file replace: SVG, 44x24 viewBox, single solid `#ffffff` shape (recolored per theme) | Decided 2026-12-12. GPL-3.0 doesn't clearly cover the art. The user is sourcing the stand-in |
 | D17 | **Composite is the primary target; HDMI is a possible future goal** | Decided 2026-12-12. Hardware testing covers composite; the HDMI-only setup (240-MP's "Option 2" config) is deferred |
+| D18 | **Files on the Pi as in section 6.3:** the program and `themes.json` in `/opt/240mp-splash/`, settings in `/etc/240mp-splash/splash.conf`, state (last decision, initramfs manifest) in `/var/lib/240mp-splash/` | Decided 2026-12-13 |
+| D19 | **The installer finds the 240-MP data folder once** (`User=` and any `DATA_ROOT` from `240mp.service`) and writes it to `splash.conf` as `data_dir`. The helper reads only `splash.conf` | Decided 2026-12-13. The `.path` unit needs that fixed path anyway, so one source of truth keeps them in step |
+| D20 | **The redraw service is a separate program** (`240mp-splash-redraw`), not a mode of the sync helper | Decided 2026-12-13. It runs early in boot and only needs the cmdline image name and `/lib/firmware`, so it stays small and independent of 240-MP's config. It also blanks the console framebuffer once 240-MP is on screen, so the splash doesn't return when 240-MP exits (I3 in `docs/HARDWARE-RESULTS.md`) |
 
 ## 4. Verified facts (from reading project docs/source)
 
@@ -163,6 +166,8 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
   - **`video-1`** (normal states, Q11): `config.json` missing, `app.color_scheme` key missing, `Custom`, or a name defined in `custom_color_schemes.json`.
   - **`default`**, the branded fallback (D7): `config.json` present but unreadable or invalid after retries, unknown name, or any helper error.
 - Verifies the chosen file is in its manifest of baked-in images before writing. Never writes a name that isn't in the initramfs.
+  - **Implemented 2026-12-13:** the manifest (`/var/lib/240mp-splash/initramfs.json`) records which images each `/boot/firmware/initramfs*` holds (via `lsinitramfs`). An image counts only if it's in *every* initramfs file. The manifest is reused while the files' size and mtime are unchanged, and is rebuilt automatically after they change (for example, after a kernel update). The installer runs `--refresh-manifest` after rebuilding the initramfs.
+  - If the chosen image isn't available, the helper uses the fallback. If the fallback isn't available either, it changes nothing and reports an error.
 - Writes only if the value changed. Edits only the `fullscreen_logo_name=` token, keeps `cmdline.txt` a single line, writes atomically (temp file + replace), restores from backup on any validation failure.
 - Idempotent; safe to run any number of times; exits 0 on "nothing to do".
 

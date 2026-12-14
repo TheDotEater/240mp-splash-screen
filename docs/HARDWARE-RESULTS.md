@@ -83,7 +83,73 @@ Results from the `hwtest/` kit. Raw logs stay out of git (in `scratch/`); this f
     - Shipping every theme image in the initramfs (D2) is fine.
 17. **The `candidate` settings are faster than stock:** kernel 4.2–4.4 s against 5.7 s (thanks to `quiet`), and a total of about 28–29.5 s against 29.8 s for the baseline. The splash costs no boot time.
 
+## Pi 3B+, 2026-12-13/14: sync helper, first hand test
+
+**Setup:** same Pi. The kit's `candidate` profile applied to the normal boot files, and `bin/240mp-splash-sync` installed by hand as in `bin/README.md`.
+
+The splash followed each theme change. All three issues found are about the **wrong image showing briefly**.
+
+**I1. Previous theme flashes at the vc4 handover.**
+- **Seen 2026-12-13:** after switching Video 1 → Terminal, the next boot flashed Video 1 for about a frame at the handover, then showed Terminal. Switching Terminal → Amber flashed Terminal the same way.
+- **Not seen 2026-12-14:** in further testing.
+- **Hypothesis (unconfirmed):** a warm reboot keeps RAM, and the previous boot's `vc4drmfb` buffer still held the previous splash (see I3). The new boot's DRM framebuffer may show that stale memory until the redraw arrives about 30–80 ms later. A power cycle would clear it. That would explain why it came and went, if the two days used different restart methods.
+- **Test:** after a theme change, compare `sudo reboot` (warm) with a full power cycle (cold), a few times each. Also check rebooting with an unchanged theme.
+- **Likely fix:** the same as I3. Clearing the buffer once 240-MP owns the screen means a warm reboot has nothing stale to show.
+- **Status:** track until thoroughly tested. It must be resolved or ruled out before the first release.
+
+**I2. Video 1 flashes while 240-MP starts (any other theme).**
+- This is a 240-MP bug, outside this project. The user is preparing a PR for 240-MP.
+- It blocks a seamless release: the fix needs to land in 240-MP before our first release.
+
+**I3. This boot's splash comes back when 240-MP exits (Exit to Terminal, or reboot/shutdown).**
+- **Steps:** boot in Terminal, switch to Amber in 240-MP, then either reboot over SSH or use Quit → Exit to Terminal. The Terminal splash appears, with the terminal drawn over it. Logging in and running `clear` removes it.
+- **Cause:** the redraw service writes the splash into the `vc4drmfb` fbdev buffer. 240-MP (EGLFS) then takes over the display with its own buffers, but the fbdev buffer keeps the splash. When 240-MP exits and releases the display, the kernel shows the fbdev buffer again, splash and all. It's the image *this* boot started with, which is the old theme after a theme change.
+- **Wanted:** no splash on exit or shutdown.
+- **Proposed fix:** the product redraw service stays running after its redraws. Once 240-MP has taken over the display, it fills the fbdev buffer with black. That write isn't visible, since the buffer isn't on screen at that point.
+- **Manual check, 2026-12-14 (fix confirmed):**
+  - **The write is invisible:** with 240-MP running, `dd if=/dev/zero of=/dev/fb0` made no visible change.
+  - **No splash on exit:** Exit to Terminal then showed the terminal on black, with no splash.
+  - **No splash on shutdown:** after the same `dd`, a reboot's shutdown stayed black.
+- **What debugfs shows:** `/sys/kernel/debug/dri/{0,128,soc:gpu}/clients` lists `240mp` (uid 1000) with `master` = `y`. All three entries are the same device.
+  - Master alone isn't a safe trigger: 240-MP gets master when it opens the device, which is probably before its first frame. Blanking at that point could flash black.
+  - The product redraw service (`bin/240mp-splash-redraw`) therefore blanks only when a userspace master exists **and** a plane in `dri/N/state` shows a framebuffer other than the one that held the splash.
+  - **First hardware run, 2026-12-14:**
+    - **Exit and shutdown fixed:** Exit to Terminal and a reboot both stayed black, and the journal showed the blank at uptime 27.70.
+    - **But a black gap appeared before 240-MP's first frame, on every boot.** The service had recorded the splash as a single plane (fb 98), then blanked when *any* plane showed a new framebuffer.
+    - **Changed so** the service blanks only when the plane that showed the splash shows something else, with every change in what each plane shows now logged to the journal.
+  - **Second run, with the trace:**
+
+    | Uptime (s) | Event |
+    |---|---|
+    | 16.40 | Splash on `plane[34]` fb 98 |
+    | 24.24 | 240-MP takes master; the screen doesn't change |
+    | 27.85 | 240-MP's frames start on overlay `plane[83]`: fb 101, then 102 (it flips, so not a cursor) |
+    | 29.41 | `plane[34]` switches to fb 103, and the service blanks |
+
+    - **What this means:** the first run blanked when `plane[83]` appeared, while `plane[34]` still held the splash underneath it. The likely explanation is that 240-MP's first overlay frames are partly transparent, so the plane below shows through. That would explain both the earlier "seamless" look and the black gap.
+    - **Visual result:** the first reboot still had a black gap, much shorter than before. A second reboot had none.
+    - **Likely cause (unconfirmed):** a race. debugfs shows a change as soon as it's committed, but the screen switches at a later vblank, and the firmware applies it too with fkms. So blanking at once can still catch the splash on screen.
+    - **Changed so** the service waits for the takeover to hold for 1 s (`--blank-delay`), re-checks, then blanks.
+  - **With the 1 s delay, 2 boots: no visible gap on either.** The timeline matched run 2 each time:
+
+    | Event | Boot 1 (s) | Boot 2 (s) |
+    |---|---|---|
+    | Master taken | 24.65 | 25.74 |
+    | Overlay `plane[83]` appears | 28.27 | 29.36 |
+    | `plane[34]` replaced | 29.82 | 30.92 |
+    | Blanked | 30.86 | 31.96 |
+
+    So 240-MP replaces the splash's plane 0.8–1.5 s after its first overlay frame, and the blank lands about 1 s after that.
+  - **Control runs (`--no-blank`), 2 boots:** the service exited after its redraws, as intended. The visual result wasn't noted.
+  - **Video footage of these boots:** no gap could be seen.
+  - **Still to do:** more boots (a video capture would help), and checking Exit to Terminal and reboot again with the delay.
+    - **Kit service not disabled:** `systemctl mask splashkit-redraw.service` fails because the kit's unit file is in `/etc/systemd/system`, so the kit's redraw also ran. That's harmless: it draws the same image and exits about 4 s after the handover. Use `disable` instead.
+
 ## Still to test
+
+- **I1:** warm reboot vs power cycle (see above).
+- **I1:** frame-by-frame video capture of the handover (planned), since a rolling CRT re-sync can hide a one-frame flash. **2026-12-14:** not seen by eye.
+- **I3:** `bin/240mp-splash-redraw` on hardware. Check for no black gap before 240-MP's first frame, blanking in the journal, and black on Exit to Terminal and on reboot.
 
 - Optional: diagnose finding 13 (persistent journal, watch for a double boot).
 - What text `serial-tty3` showed, and where it came from.

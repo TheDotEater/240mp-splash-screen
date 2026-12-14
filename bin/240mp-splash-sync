@@ -1,0 +1,573 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""240mp-splash-sync: make the next boot show the splash for 240-MP's theme.
+
+Reads 240-MP's colour scheme and changes the fullscreen_logo_name= token in
+/boot/firmware/cmdline.txt to the matching splash image. Nothing else in
+cmdline.txt is ever touched. Images are picked by name only; they must
+already be in the initramfs (the installer puts them there).
+
+  240mp-splash-sync                    sync now (as root)
+  240mp-splash-sync --dry-run          show what a sync would do, change nothing
+  240mp-splash-sync --status           explain the last decision and check the setup
+  240mp-splash-sync --refresh-manifest re-check which images each initramfs holds
+
+How the image is picked (docs/PLAN.md sections 6.4 and 7):
+- the scheme is a built-in 240-MP theme: that theme's image;
+- no config.json, no color_scheme, "Custom", or a scheme from
+  custom_color_schemes.json: the Video 1 image;
+- anything doubtful (unreadable config.json, unknown name, missing image,
+  internal error): the fallback image, whose screen points here (--status).
+
+Settings come from /etc/240mp-splash/splash.conf (written by the installer):
+  data_dir = /home/pi/.local/share/240-MP    240-MP's data folder (required)
+  image_prefix =                            for testing with hwtest/ only
+
+Python 3 standard library only. Set SPLASH_ROOT to run against a fake root.
+"""
+import argparse
+import datetime
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+VERSION = "0.1.0"
+TOKEN = "fullscreen_logo_name"
+TOKEN_RE = re.compile(r"(?<!\S)" + TOKEN + r"=(\S*)")
+# 240-MP installs (any one means it's here): docs/PLAN.md D9
+INSTALL_MARKERS = ("opt/240mp", "usr/local/bin/240mp", "etc/systemd/system/240mp.service")
+# Same rule as AppCore::getCustomColorSchemes (Qt \w is Unicode, like Python's)
+CUSTOM_NAME_RE = re.compile(r"^[\w\d !#-/:-@\[-_{-~]{3,28}$", re.IGNORECASE)
+HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+PALETTE_KEYS = ("primary", "secondary", "tertiary", "surface", "accent")
+CONFIG_TRIES = 5          # config.json is rewritten in place, so it can be half-written
+CONFIG_RETRY_DELAY = 0.3  # seconds between tries
+
+
+class SyncError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+
+class Paths:
+    def __init__(self, root):
+        root = Path(root)
+        self.root = root
+        self.conf = root / "etc/240mp-splash/splash.conf"
+        self.themes = root / "opt/240mp-splash/themes.json"
+        self.boot = root / "boot/firmware"
+        self.cmdline = self.boot / "cmdline.txt"
+        self.firmware = root / "lib/firmware"
+        self.state_dir = root / "var/lib/240mp-splash"
+        self.status = self.state_dir / "status.json"
+        self.manifest = self.state_dir / "initramfs.json"
+        self.lock = self.state_dir / "lock"
+
+
+def paths():
+    return Paths(os.environ.get("SPLASH_ROOT", "/"))
+
+
+def log(msg):
+    print(f"240mp-splash-sync: {msg}", flush=True)
+
+
+def now():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+# ---------------------------------------------------------------------------
+# Settings and themes
+# ---------------------------------------------------------------------------
+
+def parse_conf(text):
+    """Parse simple 'key = value' lines; # starts a comment line."""
+    conf = {}
+    for n, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        if not sep or not key.strip():
+            raise SyncError(f"splash.conf line {n} isn't 'key = value': {line!r}")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        conf[key.strip()] = value
+    return conf
+
+
+def load_conf(p):
+    try:
+        conf = parse_conf(p.conf.read_text())
+    except FileNotFoundError:
+        raise SyncError(f"{p.conf} is missing; re-run the installer")
+    except (OSError, UnicodeDecodeError) as e:
+        raise SyncError(f"can't read {p.conf}: {e}")
+    if not conf.get("data_dir"):
+        raise SyncError(f"{p.conf} doesn't set data_dir")
+    return conf
+
+
+def data_dir(p, conf):
+    """data_dir from splash.conf, placed under SPLASH_ROOT when testing."""
+    return p.root / conf["data_dir"].lstrip("/")
+
+
+def load_themes(p):
+    try:
+        themes = json.loads(p.themes.read_text())
+        names = {t["name"]: t["file"] for t in themes["themes"]}
+        video_1 = next(t["file"] for t in themes["themes"] if t["slug"] == "video-1")
+        return {
+            "builtin": names,
+            "video_1": video_1,
+            "default": themes["default"]["file"],
+            "to_video_1": set(themes.get("unsupported_to_video_1", [])),
+        }
+    except (OSError, ValueError, KeyError, TypeError, StopIteration) as e:
+        raise SyncError(f"can't use {p.themes}: {e!r}")
+
+
+# ---------------------------------------------------------------------------
+# Reading 240-MP's settings (read only, never written)
+# ---------------------------------------------------------------------------
+
+def read_config(path, tries=None, delay=None):
+    """Return (config dict or None if missing, problem or None).
+
+    240-MP truncates and rewrites config.json in place, so a read can catch it
+    half-written: retry a few times before calling it broken.
+    """
+    tries = CONFIG_TRIES if tries is None else tries
+    delay = CONFIG_RETRY_DELAY if delay is None else delay
+    problem = None
+    for attempt in range(tries):
+        if attempt:
+            time.sleep(delay)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None, None
+        except OSError as e:
+            problem = f"config.json can't be read ({e.strerror or e})"
+            continue
+        except (ValueError, UnicodeDecodeError) as e:
+            problem = f"config.json is not valid JSON ({e})"
+            continue
+        if not isinstance(data, dict):
+            problem = "config.json is not a JSON object"
+            continue
+        return data, None
+    return None, problem + f", after {tries} tries"
+
+
+def valid_palette(obj):
+    return isinstance(obj, dict) and all(
+        isinstance(obj.get(k), str) and HEX_RE.match(obj[k]) for k in PALETTE_KEYS)
+
+
+def custom_scheme_names(d):
+    """Names 240-MP accepts from custom_color_schemes.json (it ignores a broken file)."""
+    try:
+        data = json.loads((d / "custom_color_schemes.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    return {name for name, scheme in data.items()
+            if CUSTOM_NAME_RE.match(name) and valid_palette(scheme)}
+
+
+# ---------------------------------------------------------------------------
+# Deciding
+# ---------------------------------------------------------------------------
+
+def installed_240mp(p):
+    return any((p.root / m).exists() for m in INSTALL_MARKERS)
+
+
+def choose(p, conf, themes):
+    """Return a decision dict: scheme, image, kind (theme/video-1/fallback), reason."""
+    def decide(image, kind, reason, scheme=None):
+        return {"scheme": scheme, "image": image, "kind": kind, "reason": reason}
+
+    if not installed_240mp(p):
+        return decide(themes["default"], "fallback", "240-MP doesn't seem to be installed")
+    d = data_dir(p, conf)
+    config, problem = read_config(d / "config.json")
+    if problem:
+        return decide(themes["default"], "fallback", problem)
+    if config is None:
+        return decide(themes["video_1"], "video-1",
+                      "no config.json yet (240-MP writes it on the first settings change), "
+                      "so 240-MP shows Video 1")
+    app = config.get("app", {})
+    if not isinstance(app, dict):
+        return decide(themes["default"], "fallback", "config.json's \"app\" is not an object")
+    scheme = app.get("color_scheme")
+    if scheme is None or scheme == "":
+        return decide(themes["video_1"], "video-1",
+                      "config.json has no color_scheme, so 240-MP shows Video 1")
+    if not isinstance(scheme, str):
+        return decide(themes["default"], "fallback",
+                      f"color_scheme is not a string: {json.dumps(scheme)}", scheme)
+    if scheme in custom_scheme_names(d):
+        return decide(themes["video_1"], "video-1",
+                      f"\"{scheme}\" is a custom scheme from custom_color_schemes.json "
+                      "(custom palettes use the Video 1 splash)", scheme)
+    if scheme in themes["to_video_1"]:
+        return decide(themes["video_1"], "video-1",
+                      f"\"{scheme}\" is a custom scheme (custom palettes use the Video 1 splash)",
+                      scheme)
+    if scheme in themes["builtin"]:
+        return decide(themes["builtin"][scheme], "theme", f"theme \"{scheme}\"", scheme)
+    return decide(themes["default"], "fallback",
+                  f"unknown theme \"{scheme}\" (not a built-in or custom scheme; names are "
+                  "case-sensitive). 240-MP shows Video 1 for it", scheme)
+
+
+# ---------------------------------------------------------------------------
+# Which images the initramfs holds
+# ---------------------------------------------------------------------------
+
+def initramfs_files(p):
+    return sorted(f for f in p.boot.glob("initramfs*") if f.is_file())
+
+
+def list_initramfs(path):
+    """Return the file names inside an initramfs (lsinitramfs, from initramfs-tools)."""
+    if not shutil.which("lsinitramfs"):
+        raise SyncError("lsinitramfs not found (initramfs-tools)")
+    try:
+        res = subprocess.run(["lsinitramfs", str(path)], capture_output=True, text=True,
+                             timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise SyncError(f"lsinitramfs {path.name} failed: {e}")
+    if res.returncode != 0:
+        raise SyncError(f"lsinitramfs {path.name} failed: {res.stderr.strip()}")
+    return [Path(line).name for line in res.stdout.splitlines()]
+
+
+def fingerprint(f):
+    st = f.stat()
+    return {"size": st.st_size, "mtime": st.st_mtime_ns}
+
+
+def scan_initramfs(p, wanted):
+    """Return {initramfs name: {size, mtime, images}} for the image names in WANTED."""
+    found = {}
+    for f in initramfs_files(p):
+        entry = fingerprint(f)
+        entry["images"] = sorted(set(list_initramfs(f)) & set(wanted))
+        found[f.name] = entry
+    return found
+
+
+def manifest_current(p, manifest):
+    files = {f.name: fingerprint(f) for f in initramfs_files(p)}
+    if set(files) != set(manifest.get("files", {})):
+        return False
+    return all({k: manifest["files"][n].get(k) for k in ("size", "mtime")} == fp
+               for n, fp in files.items())
+
+
+def load_manifest(p):
+    try:
+        return json.loads(p.manifest.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def available_images(p, wanted, save=True):
+    """Images present in every initramfs in the boot partition.
+
+    Uses the saved manifest while the initramfs files are unchanged, and
+    re-scans (slow: lsinitramfs) when they've changed, e.g. after a kernel update.
+    """
+    manifest = load_manifest(p)
+    if manifest is None or set(manifest.get("wanted", [])) != set(wanted) \
+            or not manifest_current(p, manifest):
+        log("checking which splash images the initramfs holds (this can take a while)")
+        manifest = {"checked": now(), "wanted": sorted(wanted), "files": scan_initramfs(p, wanted)}
+        if save:
+            write_json(p.manifest, manifest)
+    files = manifest["files"]
+    if not files:
+        return set(), manifest
+    return set.intersection(*(set(e["images"]) for e in files.values())), manifest
+
+
+# ---------------------------------------------------------------------------
+# cmdline.txt
+# ---------------------------------------------------------------------------
+
+def cmdline_line(text):
+    lines = [l for l in text.splitlines() if l.strip()]
+    if len(lines) != 1:
+        raise SyncError(f"cmdline.txt must be one line, found {len(lines)} non-empty lines")
+    return lines[0]
+
+
+def current_image(text):
+    """Return the fullscreen_logo_name= value, or None if the token isn't there."""
+    values = TOKEN_RE.findall(cmdline_line(text))
+    if len(values) > 1:
+        raise SyncError(f"cmdline.txt has {len(values)} {TOKEN}= tokens; expected one")
+    return values[0] if values else None
+
+
+def replace_image(text, image):
+    """Return TEXT with only the fullscreen_logo_name= value changed to IMAGE."""
+    if not image or any(c.isspace() for c in image):
+        raise SyncError(f"bad image name {image!r}")
+    if current_image(text) is None:
+        raise SyncError(f"cmdline.txt has no {TOKEN}= token")
+    new = TOKEN_RE.sub(lambda m: f"{TOKEN}={image}", text, count=1)
+    check_edit(text, new, image)
+    return new
+
+
+def check_edit(old, new, image):
+    """Raise unless NEW is OLD with just the one token's value changed."""
+    cmdline_line(new)
+    a, b = old.split(), new.split()
+    diffs = [(x, y) for x, y in zip(a, b) if x != y]
+    if len(a) != len(b) or len(diffs) > 1 or \
+            (diffs and diffs[0][1] != f"{TOKEN}={image}") or current_image(new) != image:
+        raise SyncError("the edited cmdline.txt failed its safety check; nothing written")
+
+
+def write_atomic(path, text):
+    tmp = path.with_name(path.name + ".240mp-splash-tmp")
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    try:
+        fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def write_cmdline(p, old, new):
+    """Write NEW atomically, read it back, and put OLD back if it doesn't match."""
+    write_atomic(p.cmdline, new)
+    try:
+        back = p.cmdline.read_text()
+    except OSError as e:
+        back = f"<unreadable: {e}>"
+    if back != new:
+        write_atomic(p.cmdline, old)
+        raise SyncError("cmdline.txt didn't read back as written; the original was put back")
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(path, json.dumps(data, indent=2) + "\n")
+
+
+# ---------------------------------------------------------------------------
+# Sync
+# ---------------------------------------------------------------------------
+
+def sync(p, dry_run=False):
+    """Run one sync. Returns (exit code, status dict)."""
+    status = {"time": now(), "version": VERSION, "dry_run": dry_run}
+    try:
+        conf = load_conf(p)
+        prefix = conf.get("image_prefix", "")
+        themes = load_themes(p)
+        try:
+            decision = choose(p, conf, themes)
+        except Exception as e:  # anything unexpected while deciding: show the fallback
+            decision = {"scheme": None, "image": themes["default"], "kind": "fallback",
+                        "reason": f"internal error while reading 240-MP's settings: {e!r}"}
+        status.update(decision)
+
+        wanted = sorted({prefix + f for f in [*themes["builtin"].values(), themes["default"]]})
+        available, _ = available_images(p, wanted, save=not dry_run)
+        image = prefix + decision["image"]
+        if image not in available:
+            fallback = prefix + themes["default"]
+            if image != fallback and fallback in available:
+                status.update(kind="fallback", reason=f"{decision['reason']}; but {image} isn't "
+                              "in the initramfs, so using the fallback")
+                image = fallback
+            else:
+                raise SyncError(f"{image} isn't in the initramfs (found: "
+                                f"{', '.join(sorted(available)) or 'none'}); re-run the installer")
+        status["image"] = image
+
+        old = p.cmdline.read_text()
+        current = current_image(old)
+        status["previous"] = current
+        if current is None:
+            status["action"] = "splash not enabled"
+            log(f"{TOKEN}= isn't in cmdline.txt, so the splash isn't enabled; nothing to do")
+            return 0, status
+        if current == image:
+            status["action"] = "unchanged"
+            log(f"{image} already set ({status['reason']})")
+            return 0, status
+        new = replace_image(old, image)
+        if dry_run:
+            status["action"] = "would change"
+            log(f"would change {current} -> {image} ({status['reason']})")
+            return 0, status
+        write_cmdline(p, old, new)
+        status["action"] = "changed"
+        log(f"changed {current} -> {image} ({status['reason']})")
+        return 0, status
+    except (SyncError, OSError) as e:
+        status.update(action="error", error=str(e))
+        log(f"error: {e}")
+        return 1, status
+    except Exception as e:
+        status.update(action="error", error=f"internal error: {e!r}")
+        log(f"internal error: {e!r}")
+        return 1, status
+
+
+def run_sync(p, dry_run):
+    if not dry_run and "SPLASH_ROOT" not in os.environ and os.geteuid() != 0:
+        log("run this as root: sudo 240mp-splash-sync (or --dry-run / --status)")
+        return 2
+    if dry_run:
+        return sync(p, dry_run=True)[0]
+    p.state_dir.mkdir(parents=True, exist_ok=True)
+    with open(p.lock, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        code, status = sync(p)
+        try:
+            write_json(p.status, status)
+        except OSError as e:
+            log(f"couldn't save {p.status}: {e}")
+    return code
+
+
+# ---------------------------------------------------------------------------
+# --status and --refresh-manifest
+# ---------------------------------------------------------------------------
+
+def show_status(p, out=print):
+    code = 0
+    out(f"240mp-splash-sync {VERSION}")
+    try:
+        last = json.loads(p.status.read_text())
+    except FileNotFoundError:
+        last = None
+        out("\nLast sync: none recorded yet")
+    except (OSError, ValueError) as e:
+        last = None
+        out(f"\nLast sync: {p.status} unreadable ({e})")
+    if last:
+        out(f"\nLast sync ({last.get('time')}): {last.get('action')}")
+        if last.get("scheme") is not None:
+            out(f"  240-MP theme:  {last['scheme']}")
+        if last.get("image"):
+            out(f"  splash chosen: {last['image']}")
+        if last.get("reason"):
+            out(f"  why:           {last['reason']}")
+        if last.get("error"):
+            out(f"  error:         {last['error']}")
+            code = 1
+
+    out("\nNow:")
+    try:
+        conf = load_conf(p)
+        prefix = conf.get("image_prefix", "")
+        out(f"  240-MP data folder: {conf['data_dir']}")
+        themes = load_themes(p)
+        decision = choose(p, conf, themes)
+        out(f"  a sync now would pick {prefix + decision['image']}: {decision['reason']}")
+    except SyncError as e:
+        out(f"  problem: {e}")
+        return 1
+    try:
+        current = current_image(p.cmdline.read_text())
+    except (OSError, SyncError) as e:
+        out(f"  cmdline.txt: {e}")
+        return 1
+    if current is None:
+        out(f"  cmdline.txt has no {TOKEN}=, so the splash isn't enabled")
+        return code
+    out(f"  cmdline.txt shows: {current}")
+    if not (p.firmware / current).exists():
+        out(f"  WARNING: {current} isn't in {p.firmware}")
+        code = 1
+    wanted = sorted({prefix + f for f in [*themes["builtin"].values(), themes["default"]]})
+    try:
+        out("  checking the initramfs files (this can take a while)...")
+        files = scan_initramfs(p, sorted(set(wanted) | {current}))
+    except SyncError as e:
+        out(f"  can't check the initramfs: {e}")
+        return 1
+    if not files:
+        out(f"  WARNING: no initramfs in {p.boot}; is auto_initramfs=1 in config.txt?")
+        return 1
+    for name, entry in files.items():
+        has = current in entry["images"]
+        out(f"    {name}: {len(entry['images'])} splash images, "
+            f"{'includes' if has else 'MISSING'} {current}")
+        if not has:
+            code = 1
+    return code
+
+
+def refresh_manifest(p):
+    if "SPLASH_ROOT" not in os.environ and os.geteuid() != 0:
+        log("run this as root: sudo 240mp-splash-sync --refresh-manifest")
+        return 2
+    try:
+        conf = load_conf(p)
+        themes = load_themes(p)
+        prefix = conf.get("image_prefix", "")
+        wanted = sorted({prefix + f for f in [*themes["builtin"].values(), themes["default"]]})
+        p.manifest.unlink(missing_ok=True)
+        available, manifest = available_images(p, wanted)
+    except (SyncError, OSError) as e:
+        log(f"error: {e}")
+        return 1
+    for name, entry in manifest["files"].items():
+        log(f"{name}: {len(entry['images'])} of {len(wanted)} splash images")
+    log(f"usable in every initramfs: {len(available)} of {len(wanted)}")
+    return 0 if available else 1
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        prog="240mp-splash-sync",
+        description="Make the next boot show the splash for 240-MP's current theme.")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--status", action="store_true",
+                      help="explain the last decision and check the setup")
+    mode.add_argument("--dry-run", action="store_true", help="show what a sync would do")
+    mode.add_argument("--refresh-manifest", action="store_true",
+                      help="re-check which images each initramfs holds (run after rebuilding it)")
+    ap.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+    args = ap.parse_args(argv)
+    p = paths()
+    if args.status:
+        return show_status(p)
+    if args.refresh_manifest:
+        return refresh_manifest(p)
+    return run_sync(p, args.dry_run)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

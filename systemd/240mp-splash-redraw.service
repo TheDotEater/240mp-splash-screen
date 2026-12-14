@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# 240mp-splash-screen: keep the boot splash on screen from the vc4 handover
+# until 240-MP takes over, then blank the console framebuffer so the splash
+# doesn't come back when 240-MP exits. See bin/240mp-splash-redraw.
+[Unit]
+Description=240-MP splash: keep the boot splash on screen until 240-MP starts
+DefaultDependencies=no
+ConditionKernelCommandLine=fullscreen_logo=1
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /opt/240mp-splash/240mp-splash-redraw
+
+[Install]
+WantedBy=sysinit.target
