@@ -3,10 +3,30 @@
 A boot splash screen for Raspberry Pi devices running [240-MP](https://github.com/anthonycaccese/240-mp).
 Instead of scrolling boot text, the Pi shows a static image that matches your current 240-MP color scheme.
 
-> **Status: early development. Nothing works yet.** See [docs/PLAN.md](docs/PLAN.md) for the design and roadmap.
+> **Status: early development, not released yet.** It works on the developer's Raspberry Pi 3B+ (NTSC composite); the installer is being tested. See [docs/PLAN.md](docs/PLAN.md) for the design and roadmap.
 
 This is an independent add-on, not part of 240-MP. It only reads 240-MP's `config.json` and
 never modifies 240-MP's files or services.
+
+## Installing (from a copy of this repository, for now)
+
+There's no release download yet. On the Pi, from a copy of this repository that includes the built images in `dist/splash/`:
+
+```
+sudo ./install.sh
+```
+
+**What it does:**
+1. Checks that 240-MP is installed, and finds the user it runs as.
+2. If `config.txt` lacks `auto_initramfs=1` or `enable_uart=1`, asks before adding them.
+3. Installs the programs, images, initramfs hook and systemd units.
+4. Rebuilds the initramfs (a minute or two on a Pi 3B+).
+5. Reboots **once** into a trial boot with the new boot settings. Only if that boot works are the settings made permanent. If the Pi hangs instead, unplugging and replugging it brings back the previous settings.
+
+**Afterwards:**
+- `sudo 240mp-splash-install --status` shows how the install went.
+- `240mp-splash-sync --status` explains which splash was chosen, and why.
+- `sudo 240mp-splash-install --uninstall` removes everything.
 
 ## Targets
 

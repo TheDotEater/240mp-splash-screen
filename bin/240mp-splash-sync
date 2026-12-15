@@ -11,6 +11,7 @@ already be in the initramfs (the installer puts them there).
   240mp-splash-sync --dry-run          show what a sync would do, change nothing
   240mp-splash-sync --status           explain the last decision and check the setup
   240mp-splash-sync --refresh-manifest re-check which images each initramfs holds
+  240mp-splash-sync --print-image      print the image a sync would choose (installer)
 
 How the image is picked (docs/PLAN.md sections 6.4 and 7):
 - the scheme is a built-in 240-MP theme: that theme's image;
@@ -26,6 +27,7 @@ Settings come from /etc/240mp-splash/splash.conf (written by the installer):
 Python 3 standard library only. Set SPLASH_ROOT to run against a fake root.
 """
 import argparse
+import contextlib
 import datetime
 import fcntl
 import json
@@ -631,6 +633,9 @@ def main(argv=None):
     mode.add_argument("--dry-run", action="store_true", help="show what a sync would do")
     mode.add_argument("--refresh-manifest", action="store_true",
                       help="re-check which images each initramfs holds (run after rebuilding it)")
+    mode.add_argument("--print-image", action="store_true",
+                      help="print the image a sync would choose (after the initramfs check), "
+                           "change nothing; used by the installer")
     ap.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     args = ap.parse_args(argv)
     p = paths()
@@ -638,7 +643,19 @@ def main(argv=None):
         return show_status(p)
     if args.refresh_manifest:
         return refresh_manifest(p)
+    if args.print_image:
+        return print_image(p)
     return run_sync(p, args.dry_run)
+
+
+def print_image(p):
+    """Print the image a sync would set, or fail. Works before the splash is enabled."""
+    with contextlib.redirect_stdout(sys.stderr):
+        code, status = sync(p, dry_run=True)
+    if code or not status.get("image"):
+        return 1
+    print(status["image"])
+    return 0
 
 
 if __name__ == "__main__":

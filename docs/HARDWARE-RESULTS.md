@@ -196,6 +196,45 @@ The real `240mp-*.tga` images were installed in `/lib/firmware`, with the genera
   - Warn that the initramfs rebuild takes a minute or two on a 3B+.
   - Run `--refresh-manifest` after the rebuild.
 
+## Pi 3B+, 2026-12-15: installer (`install.sh`), steps 1–5
+
+**Clean slate.** Kit `teardown`, then `install.sh --uninstall --yes` over the hand-installed files. Both worked. The Pi's 240-MP `Main.qml` is still the patched one (I2).
+
+**Install.**
+- The installer found the 240-MP user (`thedoteater`) and data folder from `240mp.service`.
+- It **didn't ask about `config.txt`**, which is correct: this config has `auto_initramfs=1` before any section, and `enable_uart=1` under `[all]`.
+- Files and units installed, the initramfs was rebuilt, and the manifest reported 9 of 9.
+- The trial cmdline was staged (`fullscreen_logo_name=240mp-synthwave.tga`, `240mp_splash.trial=…`).
+- `reboot 0 tryboot` started the trial.
+
+**The trial boot was promoted.**
+- `--status` showed `installed` (15:10:11).
+- `cmdline.txt` has the splash settings and no trial marker, and `tryboot.txt` is gone.
+- `240mp-splash-sync --status` works from `/`, which confirms the PATH links.
+
+**Normal reboots:** fine.
+
+**Step 6, re-run over an install:**
+- It ended with "Updated. The boot settings were already in place; no reboot needed".
+- The newest sync was labelled `[install]`.
+- No stray `error` entry, so the timer fix works.
+- The history also showed fast path-unit syncs, shutdown syncs and the timer working as before.
+
+**Step 7, a trial that doesn't happen:**
+- **Uninstall:** no "triggering units" warning, so that fix works. `cmdline.txt` went back to stock, with `console=tty1` at the end.
+- **`install.sh --no-reboot`, then a plain `sudo reboot`:** `--status` said `trial didn't take` and "Nothing was changed", and `cmdline.txt` was unchanged. Trial files were still present.
+- **Re-running `install.sh`:** it staged a fresh trial over the leftovers, and the trial boot was promoted. The promotion's sync is labelled `[install (trial boot)]`.
+- **The syncs in between** reported `splash not enabled`, as expected while the splash isn't in `cmdline.txt`.
+
+**Step 8, uninstall:** covered by step 7's uninstall and the reboot after it, which showed normal boot text.
+
+**User feedback:** the install and uninstall messages about the initramfs rebuild differed and named a device. Both now say "Rebuilding the initramfs (this can take a few minutes)".
+
+**Small issues, now fixed:**
+- **Sync history showed an `error` from 15:08:33, mid-install.** Restarting the catch-up timer fired it at once, because its `OnBootSec` had already passed. That was before the initramfs held the images. The installer no longer starts the timer.
+- **The promotion's sync was labelled `[manual]`.** The installer's syncs are now labelled `install` / `install (trial boot)`.
+- **Uninstall warned "Disabling '240mp-splash-sync.service', but its triggering units are still active".** It now disables only the units it enabled, and just stops the others.
+
 ## Still to test
 
 - **I1:** warm reboot vs power cycle (see above).

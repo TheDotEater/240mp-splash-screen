@@ -1,0 +1,823 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""240mp-splash-install: install, check or remove the 240-MP boot splash.
+
+  sudo ./install.sh                   install (or update) from this folder
+  sudo 240mp-splash-install --status  what's installed, and how the trial boot went
+  sudo 240mp-splash-install --uninstall
+
+Run from a copy of the repository (or, later, a release tarball): it copies
+the programs, images, initramfs hook and systemd units into place, rebuilds
+the initramfs, and then enables the splash in the boot settings.
+
+The boot settings go through a **trial boot** first (docs/PLAN.md D22): the
+new cmdline and a tryboot.txt are staged, and the Pi reboots with
+"reboot '0 tryboot'", which uses them for that one boot only. If that boot
+works, 240mp-splash-promote.service (running --promote) writes the settings
+into the real cmdline.txt and config.txt. If it hangs, a power cycle brings
+back the untouched originals.
+
+config.txt needs auto_initramfs=1 (the images live in the initramfs) and
+enable_uart=1 (a serial console must remain once console=tty1 is removed, or
+the boot hangs: U11). If either is missing the installer asks before adding
+it (D23); --yes answers yes.
+
+Python 3 standard library only. Set SPLASH_ROOT to run against a fake root.
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+VERSION = "0.1.0"
+TRIAL = "240mp_splash.trial"
+TRIAL_CMDLINE = "240mp-splash-cmdline.txt"
+OURS = "# 240mp-splash-screen"
+TRYBOOT_HEADER = f"{OURS} trial boot, written by 240mp-splash-install (safe to delete)"
+CONFIG_BEGIN = f"{OURS}: added by 240mp-splash-install (removed by --uninstall)"
+CONFIG_END = f"{OURS}: end"
+CONFIG_NEEDS = {
+    "auto_initramfs": ("1", "the splash images live in the initramfs, which the firmware only "
+                            "loads with auto_initramfs=1"),
+    "enable_uart": ("1", "the serial console must exist once console=tty1 is removed, "
+                         "or the boot hangs (U11)"),
+}
+# cmdline tokens: what the splash needs (D2, hardware-tested "candidate" set).
+SPLASH_TOKENS = ["quiet", "systemd.show_status=false", "rd.systemd.show_status=false",
+                 "udev.log_level=3", "fullscreen_logo=1", "fullscreen_logo_name=",
+                 "vt.global_cursor_default=0"]
+SERIAL_CONSOLE = "console=serial0,115200"
+SERIAL_RE = re.compile(r"^console=(serial0|ttyS0|ttyAMA0)\b")
+TTY_RE = re.compile(r"^console=tty\d*$")
+INSTALL_MARKERS = ("opt/240mp", "usr/local/bin/240mp", "etc/systemd/system/240mp.service")
+PROGRAMS = ("240mp-splash-sync", "240mp-splash-redraw", "240mp-splash-install")
+ON_PATH = ("240mp-splash-sync", "240mp-splash-install")
+STATIC_UNITS = ("240mp-splash-redraw.service", "240mp-splash-sync.service",
+                "240mp-splash-sync.timer", "240mp-splash-sync-shutdown.service",
+                "240mp-splash-promote.service")
+PATH_UNIT = "240mp-splash-sync.path"       # from the .path.in template
+UNITS = STATIC_UNITS + (PATH_UNIT,)
+ENABLE = ("240mp-splash-redraw.service", "240mp-splash-sync.path", "240mp-splash-sync.timer",
+          "240mp-splash-sync-shutdown.service", "240mp-splash-promote.service")
+TESTED_MODELS = ("Raspberry Pi 3 Model B Plus",)
+REBUILDING = "\nRebuilding the initramfs (this can take a few minutes)"
+
+
+class InstallError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+
+class Paths:
+    def __init__(self, root):
+        root = Path(root)
+        self.root = root
+        self.boot = root / "boot/firmware"
+        self.cmdline = self.boot / "cmdline.txt"
+        self.config = self.boot / "config.txt"
+        self.tryboot = self.boot / "tryboot.txt"
+        self.trial_cmdline = self.boot / TRIAL_CMDLINE
+        self.backup = self.boot / "240mp-splash-backup"
+        self.opt = root / "opt/240mp-splash"
+        self.etc = root / "etc/240mp-splash"
+        self.conf = self.etc / "splash.conf"
+        self.state_dir = root / "var/lib/240mp-splash"
+        self.state = self.state_dir / "install.json"
+        self.firmware = root / "lib/firmware"
+        self.hook = root / "etc/initramfs-tools/hooks/240mp-splash"
+        self.units = root / "etc/systemd/system"
+        self.bin = root / "usr/local/bin"
+        self.service_240mp = self.units / "240mp.service"
+        self.proc_cmdline = root / "proc/cmdline"
+        self.boot_id = root / "proc/sys/kernel/random/boot_id"
+        self.model = root / "proc/device-tree/model"
+
+
+def paths():
+    return Paths(os.environ.get("SPLASH_ROOT", "/"))
+
+
+def testing():
+    return "SPLASH_ROOT" in os.environ
+
+
+def say(msg=""):
+    print(msg, flush=True)
+
+
+def now():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def run(cmd, capture=False, check=True, env=None):
+    """Run a command (replaced in tests). Returns its stdout when CAPTURE.
+    ENV adds environment variables."""
+    if not capture:
+        say("  $ " + " ".join(cmd))
+    res = subprocess.run(cmd, capture_output=capture, text=True,
+                         env=dict(os.environ, **env) if env else None)
+    if check and res.returncode != 0:
+        detail = f": {res.stderr.strip()}" if capture and res.stderr.strip() else ""
+        raise InstallError(f"command failed ({res.returncode}): {' '.join(cmd)}{detail}")
+    return res.stdout if capture else res.returncode
+
+
+def ask(question, args):
+    """Yes/no question, default no. --yes answers yes; no terminal answers no."""
+    if args.yes:
+        say(f"{question} [y/N] y (--yes)")
+        return True
+    if not sys.stdin.isatty():
+        say(f"{question} [y/N] n (no terminal; use --yes to answer yes)")
+        return False
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def write_atomic(path, text, mode=None):
+    tmp = path.with_name(path.name + ".240mp-splash-tmp")
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    if mode is not None:
+        os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def read_text(path, default=None):
+    try:
+        return path.read_text()
+    except FileNotFoundError:
+        return default
+
+
+def load_state(p):
+    try:
+        return json.loads(p.state.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(p, state):
+    p.state_dir.mkdir(parents=True, exist_ok=True)
+    write_atomic(p.state, json.dumps(state, indent=2) + "\n")
+
+
+# ---------------------------------------------------------------------------
+# cmdline.txt (pure)
+# ---------------------------------------------------------------------------
+
+def parse_cmdline(text):
+    lines = [l for l in text.splitlines() if l.strip()]
+    if len(lines) != 1:
+        raise InstallError(f"cmdline.txt must be one line, found {len(lines)} non-empty lines")
+    return lines[0].split()
+
+
+def key(token):
+    return token.split("=", 1)[0]
+
+
+def splash_cmdline(tokens, image, trial_id=None):
+    """The splash version of TOKENS: the tested "candidate" settings.
+
+    Removes tty consoles and loglevel=, keeps (or adds) the serial console,
+    adds the splash tokens, and the trial marker if TRIAL_ID is given.
+    """
+    out = [t for t in tokens
+           if not TTY_RE.match(t) and key(t) != "loglevel" and key(t) != TRIAL]
+    if not any(SERIAL_RE.match(t) for t in out):
+        out.insert(0, SERIAL_CONSOLE)
+    for t in SPLASH_TOKENS:
+        t = t + image if t.endswith("=") else t
+        if t in out:
+            continue                          # already right: leave it where it is
+        if "=" in t:
+            out = [o for o in out if key(o) != key(t)]
+        out.append(t)
+    if trial_id:
+        out.append(f"{TRIAL}={trial_id}")
+    return out
+
+
+def splash_enabled(tokens):
+    """True if TOKENS already carry every splash setting (any image)."""
+    image = next((t.split("=", 1)[1] for t in tokens if key(t) == "fullscreen_logo_name"), None)
+    return bool(image) and splash_cmdline(tokens, image) == [t for t in tokens if key(t) != TRIAL]
+
+
+def unsplash_cmdline(tokens, original=None):
+    """Undo splash_cmdline: drop the tokens we add (unless ORIGINAL had them),
+    and put back the ones we removed. Unrelated later edits are kept."""
+    ours = {key(t) for t in SPLASH_TOKENS} | {TRIAL}
+    if original is None:
+        out = [t for t in tokens if key(t) not in ours]
+        if not any(TTY_RE.match(t) for t in out):
+            out.append("console=tty1")        # Raspberry Pi OS default
+        return out
+    out = [t for t in tokens if t in original or (key(t) not in ours and t != SERIAL_CONSOLE)]
+    for t in original:
+        if (TTY_RE.match(t) or key(t) in ("loglevel", "quiet")) and t not in out:
+            out.append(t)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# config.txt (pure)
+# ---------------------------------------------------------------------------
+
+def unconditional_value(text, name):
+    """NAME's value from lines that apply to every Pi (before any section, or
+    under [all]); the last one wins. Settings only under a filter like [pi4]
+    don't count, since they may not apply here."""
+    value, applies = None, True
+    for line in text.splitlines():
+        s = line.split("#", 1)[0].strip()
+        if s.startswith("[") and s.endswith("]"):
+            applies = s.lower() == "[all]"
+        elif applies and "=" in s and s.split("=", 1)[0].strip() == name:
+            value = s.split("=", 1)[1].strip()
+    return value
+
+
+def config_needs(text):
+    """config.txt lines the splash needs that aren't already set for every Pi."""
+    return [f"{k}={v}" for k, (v, _) in CONFIG_NEEDS.items() if unconditional_value(text, k) != v]
+
+
+def strip_block(text):
+    """Remove our block (and the [all] line in front of it) from config.txt."""
+    lines, out, skipping = text.splitlines(keepends=True), [], False
+    for line in lines:
+        if line.rstrip("\n") == CONFIG_BEGIN:
+            if out and out[-1].strip().lower() == "[all]":
+                out.pop()
+            if out and not out[-1].strip():
+                out.pop()
+            skipping = True
+            continue
+        if skipping:
+            if line.rstrip("\n") == CONFIG_END:
+                skipping = False
+            continue
+        out.append(line)
+    return "".join(out)
+
+
+def add_block(text, lines):
+    """config.txt with our block (under [all]) holding LINES; replaces an older block."""
+    text = strip_block(text)
+    if not lines:
+        return text
+    if text and not text.endswith("\n"):
+        text += "\n"
+    return text + "\n[all]\n" + CONFIG_BEGIN + "\n" + "".join(l + "\n" for l in lines) \
+        + CONFIG_END + "\n"
+
+
+def tryboot_text(config_text, lines):
+    """tryboot.txt replaces config.txt for the trial boot: a full copy, plus our lines."""
+    return TRYBOOT_HEADER + "\n" + add_block(config_text, lines + [f"cmdline={TRIAL_CMDLINE}"])
+
+
+def ours(path):
+    text = read_text(path)
+    return text is not None and text.startswith(TRYBOOT_HEADER)
+
+
+# ---------------------------------------------------------------------------
+# The system
+# ---------------------------------------------------------------------------
+
+def installed_240mp(p):
+    return any((p.root / m).exists() for m in INSTALL_MARKERS)
+
+
+def service_user(p):
+    """(User=, DATA_ROOT) of 240mp.service, drop-ins included where systemctl can tell."""
+    user = data_root = None
+    text = None
+    if not testing() and shutil.which("systemctl"):
+        try:
+            text = run(["systemctl", "show", "-p", "User", "-p", "Environment",
+                        "240mp.service"], capture=True)
+        except InstallError:
+            text = None
+    if text is None:
+        text = read_text(p.service_240mp, "")
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("User=") and line[5:]:
+            user = line[5:].strip()
+        if line.startswith("Environment="):
+            for item in line[12:].split():
+                if item.strip('"').startswith("DATA_ROOT="):
+                    data_root = item.strip('"').split("=", 1)[1]
+    return user, data_root
+
+
+def home_of(user):
+    return pwd.getpwnam(user).pw_dir
+
+
+def data_dir_for(user, data_root):
+    if data_root:
+        return data_root
+    return str(Path(home_of(user)) / ".local/share/240-MP")
+
+
+def model(p):
+    return (read_text(p.model, "") or "").rstrip("\0").strip()
+
+
+def plymouth_installed():
+    if testing() or not shutil.which("dpkg-query"):
+        return False
+    try:
+        out = run(["dpkg-query", "-W", "-f=${Status}", "plymouth"], capture=True, check=False)
+    except OSError:
+        return False
+    return "install ok installed" in (out or "")
+
+
+def boot_id(p):
+    return (read_text(p.boot_id, "") or "").strip()
+
+
+def proc_cmdline(p):
+    return (read_text(p.proc_cmdline, "") or "").split()
+
+
+# ---------------------------------------------------------------------------
+# Source folder (a repo copy or an unpacked release)
+# ---------------------------------------------------------------------------
+
+class Source:
+    def __init__(self, root, images=None):
+        self.root = Path(root)
+        self.bin = self.root / "bin"
+        self.themes = self.root / "themes/themes.json"
+        self.hook = self.root / "hooks/240mp-splash-hook.sh"
+        self.systemd = self.root / "systemd"
+        self.images = Path(images) if images else self.root / "dist/splash"
+
+    def image_names(self):
+        themes = json.loads(self.themes.read_text())
+        return list(dict.fromkeys([t["file"] for t in themes["themes"]]
+                                  + [themes["default"]["file"]]))
+
+    def check(self):
+        """Raise unless everything the install copies is present and sane."""
+        missing = [str(f) for f in [*(self.bin / n for n in PROGRAMS), self.themes, self.hook,
+                                    *(self.systemd / u for u in STATIC_UNITS),
+                                    self.systemd / (PATH_UNIT + ".in")]
+                   if not f.is_file()]
+        if missing:
+            raise InstallError("the source folder is incomplete; missing:\n    "
+                               + "\n    ".join(missing))
+        names = self.image_names()
+        missing = [n for n in names if not (self.images / n).is_file()]
+        if missing:
+            raise InstallError(
+                f"splash images missing from {self.images}: {', '.join(missing)}\n"
+                "  Build them on a computer with ImageMagick (python3 tools/build_assets.py) "
+                "and copy dist/splash here, or point --images at them.")
+        for n in names:
+            head = (self.images / n).read_bytes()[:18]
+            if len(head) < 18 or head[2] != 2 or head[16] not in (24, 32):
+                raise InstallError(f"{n} is not an uncompressed 24/32-bit TGA")
+        sums = self.images / "SHA256SUMS"
+        if sums.is_file():
+            for line in sums.read_text().splitlines():
+                if not line.strip():
+                    continue
+                digest, name = line.split(None, 1)
+                name = name.lstrip("*").strip()
+                if name in names and hashlib.sha256(
+                        (self.images / name).read_bytes()).hexdigest() != digest:
+                    raise InstallError(f"{name} doesn't match SHA256SUMS")
+        return names
+
+
+def default_source():
+    here = Path(__file__).resolve().parent
+    if here.name == "bin" and (here.parent / "themes/themes.json").is_file():
+        return here.parent
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Install
+# ---------------------------------------------------------------------------
+
+def preflight(p, args):
+    """Return (facts, problems, warnings)."""
+    problems, warnings, facts = [], [], {}
+    if not testing() and os.geteuid() != 0:
+        problems.append("run as root: sudo ./install.sh")
+    if not p.cmdline.is_file() or not p.config.is_file():
+        problems.append(f"{p.cmdline} or {p.config} not found; is this Raspberry Pi OS?")
+        return facts, problems, warnings
+    text = p.cmdline.read_text()
+    if "splashkit." in text:
+        problems.append("the hardware test kit's settings are in cmdline.txt. Undo them first: "
+                        "cd ~/hwtest && sudo ./splashkit.py restore")
+    if p.tryboot.exists() and not ours(p.tryboot):
+        problems.append(f"{p.tryboot} exists and isn't ours; the trial boot would replace it. "
+                        "Move it away first")
+    if not installed_240mp(p):
+        msg = "240-MP doesn't seem to be installed (no /opt/240mp, /usr/local/bin/240mp or " \
+              "240mp.service)"
+        (warnings if args.force else problems).append(msg + ("" if args.force else
+                                                              "; --force installs anyway"))
+    if plymouth_installed():
+        problems.append("Plymouth is installed; it takes over the boot screen and conflicts "
+                        "with this splash")
+    if not testing():
+        for tool in ("update-initramfs", "lsinitramfs", "systemctl"):
+            if not shutil.which(tool):
+                problems.append(f"{tool} not found (initramfs-tools and systemd are required)")
+    user, data_root = service_user(p)
+    user = args.user or user or os.environ.get("SUDO_USER")
+    if not user:
+        problems.append("can't tell which user runs 240-MP (no User= in 240mp.service); "
+                        "pass --user NAME")
+    else:
+        try:
+            facts["data_dir"] = data_dir_for(user, data_root)
+            facts["user"] = user
+        except KeyError:
+            problems.append(f"user {user!r} doesn't exist")
+    if facts.get("data_dir") and any(c.isspace() for c in facts["data_dir"]):
+        problems.append(f"240-MP's data folder has a space in it ({facts['data_dir']}); "
+                        "the systemd path unit can't watch it")
+    m = model(p)
+    facts["model"] = m
+    if m and not m.startswith(TESTED_MODELS):
+        warnings.append(f"{m} hasn't been tested yet (tested: {', '.join(TESTED_MODELS)}); "
+                        "the trial boot keeps this safe")
+    return facts, problems, warnings
+
+
+def install_files(p, src, names, facts):
+    say("\nInstalling files")
+    p.opt.mkdir(parents=True, exist_ok=True)
+    for n in PROGRAMS:
+        shutil.copy2(src.bin / n, p.opt / n)
+        os.chmod(p.opt / n, 0o755)
+    shutil.copy2(src.themes, p.opt / "themes.json")
+    (p.opt / "VERSION").write_text(VERSION + "\n")
+    say(f"  programs and themes.json -> {p.opt}")
+    p.bin.mkdir(parents=True, exist_ok=True)
+    for n in ON_PATH:
+        link = p.bin / n
+        if link.is_symlink() or not link.exists():
+            link.unlink(missing_ok=True)
+            link.symlink_to(Path("/opt/240mp-splash") / n)
+    say(f"  {', '.join(ON_PATH)} -> {p.bin}")
+    p.etc.mkdir(parents=True, exist_ok=True)
+    write_atomic(p.conf, (
+        "# Written by 240mp-splash-install; re-run the installer to change it.\n"
+        f"# 240-MP's data folder (240-MP runs as {facts['user']}).\n"
+        f"data_dir = {facts['data_dir']}\n"))
+    say(f"  {p.conf} (data_dir = {facts['data_dir']})")
+    p.firmware.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        shutil.copy2(src.images / n, p.firmware / n)
+        os.chmod(p.firmware / n, 0o644)
+    say(f"  {len(names)} splash images -> {p.firmware}")
+    p.hook.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src.hook, p.hook)
+    os.chmod(p.hook, 0o755)
+    say(f"  initramfs hook -> {p.hook}")
+    p.units.mkdir(parents=True, exist_ok=True)
+    for u in STATIC_UNITS:
+        shutil.copy2(src.systemd / u, p.units / u)
+        os.chmod(p.units / u, 0o644)
+    path_unit = (src.systemd / (PATH_UNIT + ".in")).read_text() \
+        .replace("@DATA_DIR@", facts["data_dir"])
+    write_atomic(p.units / PATH_UNIT, path_unit, 0o644)
+    say(f"  systemd units -> {p.units}")
+    run(["systemctl", "daemon-reload"])
+    run(["systemctl", "enable", *ENABLE])
+    # Not the timer: a timer whose OnBootSec has passed fires at once, before
+    # the initramfs holds the images. It runs from the next boot.
+    run(["systemctl", "restart", PATH_UNIT])
+    run(["systemctl", "start", "240mp-splash-sync-shutdown.service"])
+
+
+def rebuild_initramfs(p):
+    say(REBUILDING)
+    run(["update-initramfs", "-u", "-k", "all"])
+    release = os.uname().release
+    files = sorted(f for f in p.boot.glob("initramfs*") if f.is_file())
+    if not files:
+        raise InstallError(f"no initramfs in {p.boot} after the rebuild")
+    matching = next((f for f in files   # one is enough (initramfs8 first on a 3B+)
+                     if f"lib/modules/{release}/" in run(["lsinitramfs", str(f)], capture=True)),
+                    None)
+    if matching is None and not testing():
+        raise InstallError(f"no initramfs in {p.boot} is for the running kernel {release}; "
+                           "the boot could fail with it. Reboot into the newest kernel and "
+                           "run the installer again")
+    helper = str(p.opt / "240mp-splash-sync")
+    run(["/usr/bin/python3", "-I", helper, "--refresh-manifest"])
+
+
+def backup_originals(p):
+    if (p.backup / "cmdline.txt").exists():
+        return
+    p.backup.mkdir(parents=True, exist_ok=True)
+    for f in (p.cmdline, p.config):
+        shutil.copy2(f, p.backup / f.name)
+    (p.backup / "RECOVERY.txt").write_text(RECOVERY_TXT)
+    say(f"  backed up cmdline.txt and config.txt -> {p.backup}")
+
+
+RECOVERY_TXT = """240mp-splash-screen: recovery
+=============================
+
+If the Pi doesn't boot after installing the splash:
+
+1. If the trial boot hangs, unplug the power and plug it back in. The trial
+   boot is used once only; the Pi then boots with the files from before.
+2. If a normal boot hangs: put the SD card in another computer, open this
+   boot partition, and copy cmdline.txt and config.txt from this folder over
+   the ones in the top folder. Delete tryboot.txt and 240mp-splash-cmdline.txt
+   if they exist.
+3. Then remove the splash for good: sudo 240mp-splash-install --uninstall
+
+These copies are from before the first install.
+"""
+
+
+def stage_trial(p, args, needs):
+    say("\nStaging the trial boot")
+    backup_originals(p)
+    helper = str(p.opt / "240mp-splash-sync")
+    image = run(["/usr/bin/python3", "-I", helper, "--print-image"], capture=True).strip()
+    if not image:
+        raise InstallError("couldn't choose a splash image; see: 240mp-splash-sync --status")
+    trial_id = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    tokens = splash_cmdline(parse_cmdline(p.cmdline.read_text()), image, trial_id)
+    write_atomic(p.trial_cmdline, " ".join(tokens) + "\n")
+    write_atomic(p.tryboot, tryboot_text(p.config.read_text(), needs))
+    state = load_state(p)
+    state.update(version=VERSION, state="pending",
+                 trial={"id": trial_id, "staged_at": now(), "boot_id": boot_id(p),
+                        "image": image, "config_lines": needs})
+    save_state(p, state)
+    say(f"  {p.trial_cmdline.name}: {' '.join(tokens)}")
+    if needs:
+        say(f"  config.txt additions for the trial: {', '.join(needs)}")
+    say("  The real cmdline.txt and config.txt are unchanged until the trial boot works.")
+    say("\nThe next step is a reboot into the trial (once only). Expect the splash, then 240-MP.")
+    say("  If the Pi hangs instead, unplug it and plug it back in: it boots as before.")
+    say("  Afterwards, check with: sudo 240mp-splash-install --status")
+    if args.no_reboot:
+        say("\nWhen ready: sudo reboot '0 tryboot'")
+    elif ask("Reboot into the trial now?", args):
+        run(["reboot", "0 tryboot"])
+    else:
+        say("\nWhen ready: sudo reboot '0 tryboot'")
+
+
+def cmd_install(p, args):
+    src_root = Path(args.source) if args.source else default_source()
+    if src_root is None:
+        raise InstallError("run this from a copy of the repository (sudo ./install.sh), "
+                           "or pass --source DIR")
+    src = Source(src_root, args.images)
+    names = src.check()
+    facts, problems, warnings = preflight(p, args)
+    say(f"240mp-splash-install {VERSION}")
+    for w in warnings:
+        say(f"  note: {w}")
+    if problems:
+        raise InstallError("can't install:\n  - " + "\n  - ".join(problems))
+    say(f"  240-MP user: {facts['user']}, data folder: {facts['data_dir']}")
+
+    config_text = p.config.read_text()
+    # block: what our config.txt block must hold (as if it weren't there yet);
+    # missing: what isn't set at all right now, so must be asked about and trialled.
+    block = config_needs(strip_block(config_text))
+    missing = config_needs(config_text)
+    if missing:
+        say("\nconfig.txt needs these for every Pi ([all]):")
+        for l in missing:
+            k = l.split("=", 1)[0]
+            say(f"  {l}: {CONFIG_NEEDS[k][1]}")
+        say("They'd be added under [all], marked as ours, and tested by the trial boot first.")
+        if not ask("Add them?", args):
+            raise InstallError("stopped: the splash can't work without them. Nothing was "
+                               "changed. Add them to config.txt yourself, or re-run and answer y")
+
+    install_files(p, src, names, facts)
+    rebuild_initramfs(p)
+
+    tokens = parse_cmdline(p.cmdline.read_text())
+    if splash_enabled(tokens) and not missing:
+        state = load_state(p)
+        state.update(version=VERSION, state="installed", updated_at=now())
+        save_state(p, state)
+        run(["/usr/bin/python3", "-I", str(p.opt / "240mp-splash-sync")],
+            env={"SPLASH_TRIGGER": "install"})
+        say("\nUpdated. The boot settings were already in place; no reboot needed.")
+        return 0
+    stage_trial(p, args, block)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Promote (on the trial boot), status, uninstall
+# ---------------------------------------------------------------------------
+
+def cmd_promote(p, args):
+    """Run by 240mp-splash-promote.service on a boot whose cmdline has the trial marker."""
+    state = load_state(p)
+    trial = state.get("trial") or {}
+    marker = f"{TRIAL}={trial.get('id')}"
+    if state.get("state") != "pending" or marker not in proc_cmdline(p):
+        say("promote: no matching trial pending; nothing to do")
+        return 0
+    old_cmdline, old_config = p.cmdline.read_text(), p.config.read_text()
+    new_cmdline = " ".join(splash_cmdline(parse_cmdline(old_cmdline), trial["image"])) + "\n"
+    new_config = add_block(old_config, trial.get("config_lines", []))
+    try:
+        if new_config != old_config:
+            write_atomic(p.config, new_config)
+        write_atomic(p.cmdline, new_cmdline)
+        if p.cmdline.read_text() != new_cmdline or p.config.read_text() != new_config:
+            raise InstallError("boot files didn't read back as written")
+    except (OSError, InstallError) as e:
+        write_atomic(p.cmdline, old_cmdline)
+        write_atomic(p.config, old_config)
+        state.update(state="failed", error=f"promote: {e}")
+        save_state(p, state)
+        say(f"promote: failed ({e}); the original boot files were put back")
+        return 1
+    for f in (p.trial_cmdline,):
+        f.unlink(missing_ok=True)
+    if ours(p.tryboot):
+        p.tryboot.unlink()
+    state.update(state="installed", installed_at=state.get("installed_at") or now(),
+                 promoted_at=now())
+    state.pop("error", None)
+    save_state(p, state)
+    say("promote: the trial boot worked; boot settings are now permanent")
+    run(["/usr/bin/python3", "-I", str(p.opt / "240mp-splash-sync")], check=False,
+        env={"SPLASH_TRIGGER": "install (trial boot)"})
+    return 0
+
+
+def describe(p):
+    """(state word, explanation) for --status."""
+    state = load_state(p)
+    if not state:
+        if p.opt.exists():
+            return "unknown", f"{p.opt} exists but there's no install record; re-run the installer"
+        return "not installed", ""
+    s = state.get("state")
+    if s == "installed":
+        return "installed", f"version {state.get('version')}, since {state.get('installed_at')}"
+    if s == "failed":
+        return "failed", state.get("error", "")
+    if s == "pending":
+        trial = state.get("trial", {})
+        if trial.get("boot_id") == boot_id(p):
+            return "trial pending", "staged; reboot into it with: sudo reboot '0 tryboot'"
+        return "trial didn't take", (
+            "the Pi has rebooted since the trial was staged, but not into the trial, or the "
+            "trial boot failed and the power was cycled. Nothing was changed. Re-run the "
+            "installer to try again, or --uninstall")
+    return s or "unknown", ""
+
+
+def cmd_status(p, args):
+    word, detail = describe(p)
+    say(f"240mp-splash-install {VERSION}")
+    say(f"  state: {word}" + (f" ({detail})" if detail else ""))
+    try:
+        tokens = parse_cmdline(p.cmdline.read_text())
+        say(f"  splash in cmdline.txt: {'yes' if splash_enabled(tokens) else 'no'}")
+    except (OSError, InstallError) as e:
+        say(f"  cmdline.txt: {e}")
+    if p.config.is_file():
+        block = CONFIG_BEGIN in p.config.read_text()
+        say(f"  our config.txt lines: {'yes' if block else 'none'}")
+    say(f"  trial files: {'present' if p.trial_cmdline.exists() or ours(p.tryboot) else 'none'}")
+    say("  splash choice: 240mp-splash-sync --status")
+    return 0 if word in ("installed", "not installed") else 1
+
+
+def cmd_uninstall(p, args):
+    if not testing() and os.geteuid() != 0:
+        raise InstallError("run as root: sudo 240mp-splash-install --uninstall")
+    say("This removes the boot splash: boot settings, programs, images, hook and units.")
+    if not ask("Uninstall?", args):
+        say("Nothing changed.")
+        return 1
+    for f in (p.trial_cmdline,):
+        if f.exists():
+            f.unlink()
+            say(f"  removed {f.name}")
+    if ours(p.tryboot):
+        p.tryboot.unlink()
+        say("  removed tryboot.txt")
+    original = read_text(p.backup / "cmdline.txt")
+    old = p.cmdline.read_text()
+    tokens = parse_cmdline(old)
+    new = " ".join(unsplash_cmdline(tokens, parse_cmdline(original) if original else None)) + "\n"
+    if new.split() != tokens:
+        write_atomic(p.cmdline, new)
+        say("  cmdline.txt: splash settings removed" + ("" if original else
+            " (no backup found, so console=tty1 was added back as on stock Raspberry Pi OS)"))
+    config = p.config.read_text()
+    if CONFIG_BEGIN in config:
+        write_atomic(p.config, strip_block(config))
+        say("  config.txt: our lines removed")
+    units_present = [u for u in UNITS if (p.units / u).exists()]
+    if units_present:
+        # Only the units we enabled; the others have no [Install] section and
+        # listing them makes systemctl warn about their triggers.
+        enabled = [u for u in ENABLE if u in units_present]
+        if enabled:
+            run(["systemctl", "disable", "--now", *enabled], check=False)
+        run(["systemctl", "stop", *[u for u in units_present if u not in enabled]], check=False)
+        for u in units_present:
+            (p.units / u).unlink()
+        run(["systemctl", "daemon-reload"], check=False)
+        say("  systemd units removed")
+    for n in ON_PATH:
+        link = p.bin / n
+        if link.is_symlink() and str(os.readlink(link)).startswith("/opt/240mp-splash/"):
+            link.unlink()
+    themes = read_text(p.opt / "themes.json")
+    names = []
+    if themes:
+        try:
+            t = json.loads(themes)
+            names = [x["file"] for x in t["themes"]] + [t["default"]["file"]]
+        except (ValueError, KeyError, TypeError):
+            names = []
+    names = names or [f.name for f in p.firmware.glob("240mp-*.tga")]
+    for n in names:
+        (p.firmware / n).unlink(missing_ok=True)
+    hook = p.hook.exists()
+    p.hook.unlink(missing_ok=True)
+    for d in (p.opt, p.etc, p.state_dir, p.backup):
+        shutil.rmtree(d, ignore_errors=True)
+    say("  programs, settings, images and hook removed")
+    if hook:
+        say(REBUILDING)
+        run(["update-initramfs", "-u", "-k", "all"], check=False)
+    say("\nUninstalled. The next boot shows the normal boot text.")
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="240mp-splash-install",
+                                 description="Install, check or remove the 240-MP boot splash.")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--status", action="store_true", help="show what's installed")
+    mode.add_argument("--uninstall", action="store_true", help="remove everything")
+    mode.add_argument("--promote", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--yes", "-y", action="store_true", help="answer yes to questions")
+    ap.add_argument("--force", action="store_true", help="install even if 240-MP isn't found")
+    ap.add_argument("--user", help="the user 240-MP runs as (default: from 240mp.service)")
+    ap.add_argument("--no-reboot", action="store_true",
+                    help="stage the trial boot but don't offer to reboot")
+    ap.add_argument("--source", help="folder to install from (default: this repository)")
+    ap.add_argument("--images", help="folder with the built splash images "
+                                     "(default: SOURCE/dist/splash)")
+    ap.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+    args = ap.parse_args(argv)
+    p = paths()
+    try:
+        if args.status:
+            return cmd_status(p, args)
+        if args.promote:
+            return cmd_promote(p, args)
+        if args.uninstall:
+            return cmd_uninstall(p, args)
+        return cmd_install(p, args)
+    except InstallError as e:
+        say(f"\n240mp-splash-install: {e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

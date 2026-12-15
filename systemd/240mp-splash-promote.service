@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# 240mp-splash-screen: keep the new boot settings after a successful trial boot
+# (D22). The installer stages the settings for one tryboot boot, whose cmdline
+# carries 240mp_splash.trial=<id>. Reaching this unit proves that boot works,
+# so it writes the settings into the real cmdline.txt (and config.txt) and
+# removes the trial files. On every other boot the condition fails and it
+# does nothing. See bin/240mp-splash-install.
+[Unit]
+Description=240-MP splash: keep the boot settings after a successful trial boot
+ConditionKernelCommandLine=240mp_splash.trial
+RequiresMountsFor=/boot/firmware /var/lib
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/240mp-splash/240mp-splash-install --promote
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target

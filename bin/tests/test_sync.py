@@ -463,6 +463,32 @@ class CmdlineSafety(FakeRoot):
             sync.replace_image(CMDLINE, "two words.tga")
 
 
+class PrintImage(FakeRoot):
+    def test_prints_choice_without_changing_anything(self):
+        self.scheme("Amber")
+        code, out = self.run_sync("--print-image")
+        self.assertEqual((code, out.strip()), (0, "240mp-amber.tga"))
+        self.assertEqual(self.p.cmdline.read_text(), CMDLINE)
+        self.assertFalse(self.p.status.exists())
+
+    def test_works_before_the_splash_is_enabled(self):
+        self.p.cmdline.write_text("console=serial0,115200 root=/dev/x\n")
+        self.scheme("Terminal")
+        self.assertEqual(self.run_sync("--print-image")[1].strip(), "240mp-terminal.tga")
+
+    def test_falls_back_when_image_missing(self):
+        self.initramfs["initramfs8"].remove("240mp-amber.tga")
+        self.write_initramfs()
+        self.scheme("Amber")
+        self.assertEqual(self.run_sync("--print-image")[1].strip(), "240mp-default.tga")
+
+    def test_fails_when_nothing_usable(self):
+        self.initramfs = {"initramfs8": []}
+        self.write_initramfs()
+        code, out = self.run_sync("--print-image")
+        self.assertEqual((code, out.strip()), (1, ""))
+
+
 class Settings(FakeRoot):
     def test_missing_conf_is_an_error_and_changes_nothing(self):
         self.p.conf.unlink()

@@ -77,7 +77,9 @@ class Units(unittest.TestCase):
             wanted = u["Install"].get("WantedBy", "") if u.has_section("Install") else ""
             if "multi-user.target" in wanted and f.name.endswith(".service"):
                 with self.subTest(f.name):
-                    self.assertEqual(u["Service"].get("ExecStart"), "/bin/true")
+                    # Either instant, or only runs on the installer's one trial boot.
+                    trial_only = u["Unit"].get("ConditionKernelCommandLine") == "240mp_splash.trial"
+                    self.assertTrue(u["Service"].get("ExecStart") == "/bin/true" or trial_only)
 
     @unittest.skipUnless(shutil.which("systemd-analyze"), "systemd-analyze not installed")
     def test_systemd_analyze_verify(self):

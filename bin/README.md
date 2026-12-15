@@ -1,8 +1,9 @@
 # `bin/`
 
-Two programs, both Python 3 standard library only, installed to `/opt/240mp-splash/`:
+Three programs, all Python 3 standard library only, installed to `/opt/240mp-splash/`:
 - `240mp-splash-sync` picks the splash for the next boot.
 - `240mp-splash-redraw` keeps it on screen during this boot.
+- `240mp-splash-install` installs, checks and removes everything; `install.sh` in the repo root runs it.
 
 ## `240mp-splash-sync`
 
@@ -138,3 +139,108 @@ This assumes the sync helper hand test above is still in place (`candidate` appl
    sudo systemctl enable splashkit-redraw.service
    sudo systemctl daemon-reload
    ```
+
+## `240mp-splash-install`
+
+Run through `install.sh` in the repo root: `sudo ./install.sh [options]`. Once installed, it's also on the PATH, along with `240mp-splash-sync`. The design is in `docs/PLAN.md` section 6.6 and decisions D22–D23.
+
+| Command | What it does |
+|---|---|
+| `sudo ./install.sh` | Install, or update an existing install |
+| `sudo 240mp-splash-install --status` | `installed`, `trial pending`, `trial didn't take`, or `failed`, with details |
+| `sudo 240mp-splash-install --uninstall` | Remove everything, and put back the boot settings |
+
+**Options:**
+- `--yes`: answer yes to the questions.
+- `--no-reboot`: stage the trial boot, but don't offer to reboot.
+- `--user NAME`: the user 240-MP runs as, if `240mp.service` doesn't say.
+- `--force`: install even if 240-MP isn't found.
+- `--images DIR`: where the built images are (default `dist/splash`).
+- `--source DIR`: the folder to install from.
+
+### What an install does
+
+1. **Checks, before changing anything:**
+   - running as root;
+   - `cmdline.txt` and `config.txt` exist;
+   - the kit's settings aren't applied;
+   - no foreign `tryboot.txt`;
+   - 240-MP is installed;
+   - Plymouth isn't;
+   - `update-initramfs`, `lsinitramfs` and `systemctl` exist;
+   - the 240-MP user and data folder can be found, from `User=` and `DATA_ROOT` in `240mp.service`.
+
+   It also checks that all 9 images are valid TGAs, and match `SHA256SUMS` if that file is present.
+2. **`config.txt`:** if `auto_initramfs=1` or `enable_uart=1` isn't set for every Pi (before any section, or under `[all]`), it explains why each is needed and asks. A "no" stops the install with nothing changed.
+3. **Files:**
+   - programs and `themes.json` → `/opt/240mp-splash/`, with links in `/usr/local/bin`;
+   - `splash.conf`;
+   - images → `/lib/firmware`;
+   - the hook → `/etc/initramfs-tools/hooks/240mp-splash`;
+   - the units, with the path unit filled in.
+
+   Then it enables the units.
+4. **Initramfs:** `update-initramfs -u -k all`, then a check that an initramfs matches the running kernel, then `240mp-splash-sync --refresh-manifest`.
+5. **Trial boot (D22):**
+   - It backs up `cmdline.txt` and `config.txt` once, to `/boot/firmware/240mp-splash-backup/`, with a `RECOVERY.txt`.
+   - It writes `240mp-splash-cmdline.txt` (the splash settings plus `240mp_splash.trial=<id>`) and `tryboot.txt` (a full copy of `config.txt`, our lines, and `cmdline=`).
+   - It offers `reboot '0 tryboot'`.
+6. **On the trial boot:** `240mp-splash-promote.service` (`--promote`) sees the marker. It writes the settings into the real `cmdline.txt` (and our block into `config.txt`), deletes the trial files, and runs a sync.
+
+**The cmdline settings** are the hardware-tested `candidate` set:
+- removes `console=tty*` and `loglevel=`;
+- keeps (or adds) `console=serial0,115200`;
+- adds `quiet systemd.show_status=false rd.systemd.show_status=false udev.log_level=3 fullscreen_logo=1 fullscreen_logo_name=… vt.global_cursor_default=0`.
+
+**Re-running** on an installed Pi updates the files and the initramfs. It only stages another trial if the boot settings are missing.
+
+**Uninstall:**
+- removes the trial files, our `cmdline.txt` tokens and our `config.txt` block;
+- puts back the tokens it removed, compared with the backup;
+- keeps any other changes made to `cmdline.txt` since;
+- removes the units, files, images and hook, then rebuilds the initramfs.
+
+### Testing by hand on the Pi
+
+**1. Clean slate.** This undoes the earlier hand tests. On the Pi, with a copy of this repository (see step 2):
+```
+cd ~/hwtest && sudo ./splashkit.py teardown        # kit: boot files back, kit files gone
+cd ~/240mp-splash-screen && sudo ./install.sh --uninstall --yes   # our hand-installed files
+```
+- Both rebuild the initramfs, so allow a few minutes.
+- `cat /boot/firmware/cmdline.txt` should now show `console=tty1` and no splash tokens.
+- The kit's backup is from before your hand edits, so `auto_initramfs=1` may be gone again. If it is, step 3 tests the question about it.
+
+**2. Copy the repository to the Pi**, including the built images (`dist/` isn't in git). For example, from the dev machine (with your Pi's user and address):
+```
+python3 tools/build_assets.py
+rsync -a --delete --exclude .git --exclude scratch ./ <user>@<pi>:240mp-splash-screen/
+```
+
+**3. Install:** `cd ~/240mp-splash-screen && sudo ./install.sh`.
+- Answer the question(s) if asked.
+- Let it reboot into the trial.
+- Expect the splash, then 240-MP.
+
+**4. After the trial boot:**
+- `sudo 240mp-splash-install --status` should say `installed`.
+- `cat /boot/firmware/cmdline.txt` should have the splash settings and no `240mp_splash.trial`.
+- `ls /boot/firmware/tryboot.txt` should be gone.
+- `240mp-splash-sync --status` should work from any folder.
+- If you were asked about `config.txt` lines, they should now be in `config.txt` under the `240mp-splash-screen` marker.
+
+**5. Normal use:** reboot normally, change the theme, and reboot. The splash should follow the theme.
+
+**6. Re-run:** `sudo ./install.sh` should end with "no reboot needed".
+
+**7. A trial that doesn't happen:**
+1. Uninstall: `sudo 240mp-splash-install --uninstall` (there's no separate uninstall script).
+2. Run `sudo ./install.sh --no-reboot`.
+3. Reboot with a plain `sudo reboot` instead of the tryboot one.
+4. `sudo 240mp-splash-install --status` should say `trial didn't take`, and `cmdline.txt` should be unchanged.
+5. Run `sudo ./install.sh` again to finish.
+
+**8. Uninstall:**
+1. Run `sudo 240mp-splash-install --uninstall`, then reboot.
+2. Expect normal boot text, with `console=tty1` back and our `config.txt` lines gone.
+3. Reinstall afterwards to keep using it.
