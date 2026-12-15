@@ -76,6 +76,65 @@ This replaces the kit's `splashkit-` copies with the real names, so `image_prefi
    - `--refresh-manifest` should then report 8 of 9.
    - Put the file back and rebuild.
 
+## `make_release.py`: build a release
+
+```
+python3 tools/build_assets.py          # the images (needs ImageMagick)
+python3 tools/make_release.py          # -> dist/release/
+```
+
+It writes the three assets of a GitHub release to `dist/release/`. Their names stay the same from version to version, so `…/releases/latest/download/<name>` always points at the newest:
+
+| File | What it is |
+|---|---|
+| `install.sh` | The installer entry point, for `bash <(curl -fsSL …/install.sh)` |
+| `240mp-splash-screen.tar.gz` | Everything a Pi needs, in the layout the installer expects: `bin/`, `themes/`, `hooks/`, `systemd/`, and `dist/splash/` with the images and their `SHA256SUMS`. About 64 KB |
+| `SHA256SUMS` | Checksums of the two files above |
+
+**It refuses to build if:**
+- the `VERSION` file and the programs' `VERSION` constants disagree;
+- the hook doesn't match `themes.json`;
+- an image is missing, isn't a TGA, or doesn't match `dist/splash/SHA256SUMS`;
+- there are uncommitted changes. `--allow-dirty` overrides that, for test builds only.
+
+**The tarball is reproducible:** entries are sorted and owned by root, with fixed modes and the last commit's time. The same commit always gives the same bytes.
+
+### How `install.sh` downloads a release
+
+Run from a download (`bash <(curl …)`), it isn't next to a `bin/` folder:
+1. It fetches `240mp-splash-screen.tar.gz` and `SHA256SUMS` from the same release.
+2. It checks the tarball against `SHA256SUMS`, and stops if they don't match.
+3. It unpacks the tarball to a temporary folder and runs the installer from there with `sudo`.
+
+The checksum catches a broken or incomplete download; HTTPS protects the download itself. Run from a repository copy or an unpacked release, it installs from that folder instead.
+
+These environment variables change where it downloads from:
+- `SPLASH_VERSION=v0.1.0`: a specific release instead of the latest.
+- `SPLASH_RELEASE_URL=<url>`: any curl URL, for example `file:///home/pi/release` to test a local build.
+- `SPLASH_INSTALL_PRINT=1`: print the installer command instead of running it.
+
+### Publishing a release (manual)
+
+The repository must be public first, because release downloads from a private repository need a login. Then:
+1. **Bump the version:** change `VERSION`, and `VERSION = "…"` in `bin/240mp-splash-sync` and `bin/240mp-splash-install`. A test checks that they agree. Commit.
+2. **Build:** `python3 tools/build_assets.py`, then `python3 tools/make_release.py`.
+3. **Tag and publish:**
+   ```
+   git tag v0.1.0 && git push origin v0.1.0
+   gh release create v0.1.0 dist/release/install.sh \
+     dist/release/240mp-splash-screen.tar.gz dist/release/SHA256SUMS \
+     --title "v0.1.0" --notes "..."
+   ```
+4. **Check it on a Pi:** `bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/latest/download/install.sh)`.
+
+### Testing a release build on the Pi before publishing
+
+Build with `python3 tools/make_release.py`, copy `dist/release/` to the Pi (for example to `~/release/`), then:
+```
+SPLASH_RELEASE_URL=file://$HOME/release bash <(cat ~/release/install.sh)
+```
+This takes the same path as `bash <(curl …)`, except that it reads the local folder.
+
 ### Tests
 
 ```

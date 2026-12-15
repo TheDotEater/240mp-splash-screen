@@ -8,9 +8,17 @@ Instead of scrolling boot text, the Pi shows a static image that matches your cu
 This is an independent add-on, not part of 240-MP. It only reads 240-MP's `config.json` and
 never modifies 240-MP's files or services.
 
-## Installing (from a copy of this repository, for now)
+## Installing
 
-There's no release download yet. On the Pi, from a copy of this repository that includes the built images in `dist/splash/`:
+**Once there's a release** (not yet), on the Pi:
+
+```
+bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/latest/download/install.sh)
+```
+
+This downloads the latest release, checks it against its checksums, and runs the installer.
+
+**Until then,** install from a copy of this repository that includes the built images in `dist/splash/`:
 
 ```
 sudo ./install.sh

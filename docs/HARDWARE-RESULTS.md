@@ -95,7 +95,7 @@ The splash followed each theme change. All three issues found are about the **wr
 - **Hypothesis (unconfirmed):** a warm reboot keeps RAM, and the previous boot's `vc4drmfb` buffer still held the previous splash (see I3). The new boot's DRM framebuffer may show that stale memory until the redraw arrives about 30–80 ms later. A power cycle would clear it. That would explain why it came and went, if the two days used different restart methods.
 - **Test:** after a theme change, compare `sudo reboot` (warm) with a full power cycle (cold), a few times each. Also check rebooting with an unchanged theme.
 - **Likely fix:** the same as I3. Clearing the buffer once 240-MP owns the screen means a warm reboot has nothing stale to show.
-- **Status:** track until thoroughly tested. It must be resolved or ruled out before the first release.
+- **Status: closed 2026-12-15.** Not seen again since 2026-12-13. The handover was consistently acceptable across many boots on several days (warm reboots, theme changes, the redraw and installer testing), and the 2026-12-14 video review found no visible gaps. Clearing the buffer once 240-MP owns the screen (the I3 fix) likely removed the cause. Reopen if it comes back.
 
 **I2. Video 1 flashes while 240-MP starts (any other theme).**
 - This is a 240-MP bug, outside this project. The user is preparing a PR for 240-MP.
@@ -235,10 +235,18 @@ The real `240mp-*.tga` images were installed in `/lib/firmware`, with the genera
 - **The promotion's sync was labelled `[manual]`.** The installer's syncs are now labelled `install` / `install (trial boot)`.
 - **Uninstall warned "Disabling '240mp-splash-sync.service', but its triggering units are still active".** It now disables only the units it enabled, and just stops the others.
 
+## Pi 3B+, 2026-12-15: release download path
+
+- **Setup:** a test build (`make_release.py --allow-dirty`) was copied to `~/release` on the Pi, and the installer uninstalled first.
+- **Run:** `SPLASH_RELEASE_URL=file://$HOME/release bash <(cat ~/release/install.sh)`. That's the same path as `bash <(curl …)`, reading a local folder.
+- **Result:**
+  - It printed "Verified 240mp-splash-screen.tar.gz" and "Version 0.1.0".
+  - It asked for the `sudo` password (expected: `bash <(…)` runs as the user).
+  - The installer then ran from the unpacked copy: files, initramfs (9 of 9), trial staged, `reboot 0 tryboot`.
+- **Confirmed:** `--status` said `installed` after the trial boot, so the downloaded release promoted itself the same way as a repo-copy install.
+
 ## Still to test
 
-- **I1:** warm reboot vs power cycle (see above).
-- **I1:** frame-by-frame video capture of the handover (planned), since a rolling CRT re-sync can hide a one-frame flash. **2026-12-14:** not seen by eye.
 - **I3:** `bin/240mp-splash-redraw` on hardware. Check for no black gap before 240-MP's first frame, blanking in the journal, and black on Exit to Terminal and on reboot.
 
 - Optional: diagnose finding 13 (persistent journal, watch for a double boot).

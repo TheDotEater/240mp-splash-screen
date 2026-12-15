@@ -200,7 +200,12 @@ Because 240-MP's autostart service powers the Pi off on quit, the shutdown-time 
   - **Python rather than bash** for the real work: it reuses the kit's tested boot-file logic and is unit-tested against a fake root.
   - **Also checks `enable_uart=1`**, alongside `auto_initramfs=1`, with the same question. A serial console must remain once `console=tty1` is removed (U11); the kit's `candidate` profile had it too.
   - **Uninstall** restores only our tokens (compared with the backup) rather than the whole file, so other edits survive.
-  - **Not yet:** release download and packaging (tarball, `SHA256SUMS`), which come when the repo goes public.
+  - **Release packaging, implemented 2026-12-15:** `tools/make_release.py` builds `dist/release/` (`install.sh`, `240mp-splash-screen.tar.gz`, `SHA256SUMS`). Details in `tools/README.md`.
+    - **Fixed asset names**, so `releases/latest/download/<name>` works; the version is a `VERSION` file in the tarball.
+    - **Reproducible tarball.**
+    - **`install.sh` downloads when run from `bash <(curl …)`:** it verifies the tarball against `SHA256SUMS`, unpacks it to a temp folder, and runs the installer with `sudo`.
+    - `SPLASH_RELEASE_URL` (for example `file://`) allows testing before the repo is public; `SPLASH_VERSION` pins a release.
+    - Publishing (`gh release create`) is manual and needs a public repo.
 
 ### 6.7 Fallback layers
 
@@ -322,7 +327,8 @@ Places where official 240-MP support would improve things:
   - Confirm 240-MP's license and whether its logo/art can be reused (U10); consider asking the maintainer.
   - ~~Choose a license~~ GPL-3.0-or-later (D14).
   - Add attribution for `raspberrypi/rpi-splash-screen-support` (mechanism and image requirements).
-  - Switch the installer docs to the `curl` one-liner once release assets exist.
+  - ~~Switch the installer docs to the `curl` one-liner once release assets exist.~~ The README shows it, marked "once there's a release"; remove that caveat at the first release.
+  - Publish: see `tools/README.md` "Publishing a release".
   - Verify uninstall fully reverses an install.
   - **Video standard (D21):** the README says NTSC is tested and PAL isn't. The GitHub repo description should say the same, briefly (e.g. "… NTSC tested; PAL testers wanted").
 - Releases mirror 240-MP's: tagged builds producing `install.sh`, a tarball and `SHA256SUMS`.
