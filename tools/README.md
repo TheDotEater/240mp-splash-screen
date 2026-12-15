@@ -116,7 +116,7 @@ These environment variables change where it downloads from:
 ### Publishing a release (manual)
 
 The repository must be public first, because release downloads from a private repository need a login. Then:
-1. **Bump the version:** change `VERSION`, and `VERSION = "…"` in `bin/240mp-splash-sync` and `bin/240mp-splash-install`. A test checks that they agree. Commit.
+1. **Bump the version** (semver; see D24 in `docs/PLAN.md` for what counts as major, minor or patch): change `VERSION`, and `VERSION = "…"` in `bin/240mp-splash-sync` and `bin/240mp-splash-install`. A test checks that they agree. Commit.
 2. **Build:** `python3 tools/build_assets.py`, then `python3 tools/make_release.py`.
 3. **Tag and publish:**
    ```
@@ -125,6 +125,7 @@ The repository must be public first, because release downloads from a private re
      dist/release/240mp-splash-screen.tar.gz dist/release/SHA256SUMS \
      --title "v0.1.0" --notes "..."
    ```
+   The notes must include "Requires 240-MP vYYYY.MM.DD or later" and the 240-MP version it was tested on.
 4. **Check it on a Pi:** `bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/latest/download/install.sh)`.
 
 ### Testing a release build on the Pi before publishing
