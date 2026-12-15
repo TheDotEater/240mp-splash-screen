@@ -100,6 +100,10 @@ The splash followed each theme change. All three issues found are about the **wr
 **I2. Video 1 flashes while 240-MP starts (any other theme).**
 - This is a 240-MP bug, outside this project. The user is preparing a PR for 240-MP.
 - It blocks a seamless release: the fix needs to land in 240-MP before our first release.
+- **Fixed in the user's 240-MP fork (2026-12-14):** commit `4451c03`, "fix(settings): apply the saved color scheme before the first frame", on branch `fix/settings-theme-startup-flash`.
+  - The user dropped the patched `Main.qml` into the Pi's 240-MP install, keeping a backup of the original. The flash no longer appears.
+  - **Still needed:** the fix merged upstream and in a 240-MP release newer than v2026.09.14, which is what the Pi runs. Our release notes should name that 240-MP version as the minimum for a seamless start.
+  - **The Pi is not stock 240-MP v2026.09.14 any more:** its `Main.qml` is patched. Put the backup back to test stock behaviour.
 
 **I3. This boot's splash comes back when 240-MP exits (Exit to Terminal, or reboot/shutdown).**
 - **Steps:** boot in Terminal, switch to Amber in 240-MP, then either reboot over SSH or use Quit → Exit to Terminal. The Terminal splash appears, with the terminal drawn over it. Logging in and running `clear` removes it.
@@ -178,6 +182,19 @@ The splash followed each theme change. All three issues found are about the **wr
 - **Path unit:** a fast run of changes was followed once per second (18:14:59–18:15:02).
 - **Catch-up timer:** runs about 90 s after boot, only on boots that last that long.
 - **240-MP isn't delayed (step 5):** `systemd-analyze critical-chain 240mp.service` lists none of our units. 240-MP waits only on `multi-user.target` (19.2 s, behind NetworkManager and cloud-init).
+
+## Pi 3B+, 2026-12-15: initramfs hook (`hooks/240mp-splash-hook.sh`)
+
+The real `240mp-*.tga` images were installed in `/lib/firmware`, with the generated hook as `/etc/initramfs-tools/hooks/240mp-splash`. The kit's hook stayed installed alongside it.
+
+- **`update-initramfs -u -k all`:** no warnings, and it took **about 75 s** (1:11–1:17 over three runs). It builds 4 initrds, because the old 6.12 kernel is still installed next to 6.18. Only the 6.18 ones (`-v8`, `-2712`) are copied to `/boot/firmware` as `initramfs8` and `initramfs_2712`.
+- **`lsinitramfs`:** all 9 images are under `usr/lib/firmware/`, next to the kit's `splashkit-` copies.
+- **Helper:** after removing `image_prefix`, `--refresh-manifest` reported 9 of 9 in both initramfs files. A sync then changed `splashkit-240mp-synthwave.tga` → `240mp-synthwave.tga`.
+- **Reboots:** the splash and redraw look normal with the real names. `/proc/cmdline` has `fullscreen_logo_name=240mp-synthwave.tga`.
+- **Missing image:** with `240mp-amber.tga` moved away, each of the 4 builds printed `W: 240mp-splash: /lib/firmware/240mp-amber.tga is missing`, and `update-initramfs` still succeeded. The helper then reported 8 of 9. After putting the file back and rebuilding, it was 9 of 9 again.
+- **For the installer:**
+  - Warn that the initramfs rebuild takes a minute or two on a 3B+.
+  - Run `--refresh-manifest` after the rebuild.
 
 ## Still to test
 

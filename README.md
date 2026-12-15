@@ -13,6 +13,17 @@ never modifies 240-MP's files or services.
 - Raspberry Pi 3B+ and Raspberry Pi 4, composite (CRT) and HDMI output
 - Raspberry Pi 5 and later: best effort
 
+## Video standards: NTSC only for now
+
+Only **NTSC composite** has been tested (on a Raspberry Pi 3B+ and a CRT). **PAL is untested and may not work:** the splash could be missing, misplaced or the wrong shape on a PAL setup.
+
+**Are you in a PAL region? Testing help is welcome.** Please open an issue with:
+- what you saw: did the splash appear, and was it centred and the right shape?
+- your Pi model;
+- your `config.txt` video settings (`sdtv_mode`, `sdtv_aspect`, overscan).
+
+PAL support, including a PAL option in the installer, is planned future work (see [docs/PLAN.md](docs/PLAN.md), section 9a).
+
 ## Credits
 
 The boot-image mechanism (kernel `fullscreen_logo` and initramfs firmware) follows the approach of

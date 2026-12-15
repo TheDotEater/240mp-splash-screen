@@ -47,6 +47,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | D18 | **Files on the Pi as in section 6.3:** the program and `themes.json` in `/opt/240mp-splash/`, settings in `/etc/240mp-splash/splash.conf`, state (last decision, initramfs manifest) in `/var/lib/240mp-splash/` | Decided 2026-12-13 |
 | D19 | **The installer finds the 240-MP data folder once** (`User=` and any `DATA_ROOT` from `240mp.service`) and writes it to `splash.conf` as `data_dir`. The helper reads only `splash.conf` | Decided 2026-12-13. The `.path` unit needs that fixed path anyway, so one source of truth keeps them in step |
 | D20 | **The redraw service is a separate program** (`240mp-splash-redraw`), not a mode of the sync helper | Decided 2026-12-13. It runs early in boot and only needs the cmdline image name and `/lib/firmware`, so it stays small and independent of 240-MP's config. It also blanks the console framebuffer once 240-MP is on screen, so the splash doesn't return when 240-MP exits (I3 in `docs/HARDWARE-RESULTS.md`) |
+| D21 | **The first release targets NTSC composite only.** PAL is untested and not guaranteed to work. That's stated publicly (README, and the GitHub description once public), with a call for PAL testers. PAL support is future work (section 9a) | Decided 2026-12-14. Nobody on the project can test PAL. `tools/build_assets.py` can already build PAL-sized images (`--height 576 --pixel-aspect 16:15`), but they've never been on PAL hardware. Nothing in v1 is built against PAL |
 
 ## 4. Verified facts (from reading project docs/source)
 
@@ -263,6 +264,30 @@ New 240-MP schemes appear over time (Amber and Kinescope were added in v2026.06.
   - The U14 redraw service (`hwtest/splashkit_redraw.py`) already runs at exactly this moment, so it could grow into the animation stage without Plymouth, writing frames to `/dev/fb0`.
   - Alternatively Plymouth could start only after the handover, if it can be kept from suppressing the kernel logo.
 
+## 9a. Future: PAL support (D21)
+
+Not for the first release; captured 2026-12-14 so it isn't lost.
+
+**What's known:**
+- The image builder can make PAL images: `python3 tools/build_assets.py --width 720 --height 576 --pixel-aspect 16:15`.
+- How the kernel places them on a PAL composite signal is unknown (U4).
+
+**What it needs:**
+1. **Testers in PAL regions.** The README asks for them. Findings should cover:
+   - Does the splash show?
+   - Is it positioned and proportioned correctly?
+   - Does the redraw after the handover work?
+   - What `sdtv_mode` and other `config.txt` settings did the Pi use?
+2. **PAL images** shipped next to the NTSC ones, e.g. `240mp-<theme>-pal.tga` (see the output-profile note in section 8 and D13). That means more initramfs entries, though flat images are tiny (U13).
+3. **A way to choose PAL at install time.** Undecided; options include:
+   - a flag passed to the install script (e.g. `--pal`);
+   - an on-screen prompt during install;
+   - a separate PAL install script;
+   - a setting in `splash.conf` (e.g. `video = pal`) that the sync helper uses to pick `-pal` images.
+
+   Detecting it from `config.txt` (`sdtv_mode=2` is PAL) is a possible default.
+4. **Sync helper and hook:** choose the image set by standard; the hook generator lists both sets.
+
 ## 10. Phase 3 and integration approach
 
 Without 240-MP support, integration is limited to:
@@ -292,6 +317,7 @@ Places where official 240-MP support would improve things:
   - Add attribution for `raspberrypi/rpi-splash-screen-support` (mechanism and image requirements).
   - Switch the installer docs to the `curl` one-liner once release assets exist.
   - Verify uninstall fully reverses an install.
+  - **Video standard (D21):** the README says NTSC is tested and PAL isn't. The GitHub repo description should say the same, briefly (e.g. "… NTSC tested; PAL testers wanted").
 - Releases mirror 240-MP's: tagged builds producing `install.sh`, a tarball and `SHA256SUMS`.
 
 ## 13. Test plan (3B+ first, then Pi 4)
