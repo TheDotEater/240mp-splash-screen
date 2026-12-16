@@ -292,6 +292,12 @@ The real `240mp-*.tga` images were installed in `/lib/firmware`, with the genera
 
 **Uninstall:** disabled the enabled units and stopped the two sync services with no warnings, removed our `config.txt` line (`enable_uart=1`), and rebuilt the initramfs. `cmdline.txt` was back to stock with `console=tty1`, no `240mp-splash*` units were left, and the next boot showed normal boot text.
 
+## Pi 4, 2026-12-16: the published beta (`v1.0.0-beta.1`)
+
+- **Run:** the README's beta command, straight from GitHub: `bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/download/v1.0.0-beta.1/install.sh)`. The test build installed earlier was uninstalled first.
+- **Result:** `--status` said `installed (version 1.0.0-beta.1, since 2026-12-16T20:18:28+00:00)`, with the splash in `cmdline.txt`, our `config.txt` lines present, and no trial files left.
+- **Confirms the release path end to end:** the published `install.sh` fetched its own release by tag (`RELEASE_TAG`, D25), the checksum check passed, and the trial boot was promoted.
+
 ## Still to test
 
 - **An HDMI config** (240-MP's "Option 2: HDMI") on the 3B+ and the Pi 4: future work, for when HDMI support is considered. So far only "HDMI plugged in alongside the composite config" was tried, on both.
