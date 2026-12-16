@@ -6,7 +6,7 @@ These are the same fonts 240-MP uses, so the splash text matches the app:
 
 | File | Font | Role | License |
 |---|---|---|---|
-| `VCR_OSD_MONO_1.001.ttf` | VCR OSD Mono 1.001, by Riciery Santos Leal (mrmanet) | Primary | Free font per its [dafont listing](https://www.dafont.com/vcr-osd-mono.font); see `LICENSE-vcr-osd-mono.txt` |
+| `VCR_OSD_MONO_1.001.ttf` | VCR OSD Mono 1.001, by Riciery Santos Leal (mrmanet) | Primary | "100% Free" per its [dafont listing](https://www.dafont.com/vcr-osd-mono.font) (no other licence text exists); see `LICENSE-vcr-osd-mono.txt` |
 | `unifont.otf` | GNU Unifont 15.1.01 | Fallback for glyphs VCR OSD Mono lacks | SIL OFL 1.1 (or GPL-2.0+ with font embedding exception); see `LICENSE-unifont.txt` |
 
 Both are redistributed unmodified. They and their license files were copied from 240-MP's `assets/fonts/` (commit `6370c4a3dfd4f60d1d9d9ecce2b55222d79814be`). The license files' wording was adapted to name this project; the license terms are unchanged.
