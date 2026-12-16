@@ -102,14 +102,14 @@ It writes the three assets of a GitHub release to `dist/release/`. Their names s
 ### How `install.sh` downloads a release
 
 Run from a download (`bash <(curl …)`), it isn't next to a `bin/` folder:
-1. It fetches `240mp-splash-screen.tar.gz` and `SHA256SUMS` from the same release.
+1. It fetches `240mp-splash-screen.tar.gz` and `SHA256SUMS` from its own release. `make_release.py` writes that release's tag into the published `install.sh` (`RELEASE_TAG="v<VERSION>"`; empty in the repository, and the tarball keeps the repository's copy). So a beta's `install.sh` installs that beta, even though GitHub's `releases/latest` links skip pre-releases.
 2. It checks the tarball against `SHA256SUMS`, and stops if they don't match.
 3. It unpacks the tarball to a temporary folder and runs the installer from there with `sudo`.
 
 The checksum catches a broken or incomplete download; HTTPS protects the download itself. Run from a repository copy or an unpacked release, it installs from that folder instead.
 
 These environment variables change where it downloads from:
-- `SPLASH_VERSION=v0.1.0`: a specific release instead of the latest.
+- `SPLASH_VERSION=v1.0.0`: a specific release instead of the script's own. (A script without a tag, i.e. the repository's, falls back to the latest release.)
 - `SPLASH_RELEASE_URL=<url>`: any curl URL, for example `file:///home/pi/release` to test a local build.
 - `SPLASH_INSTALL_PRINT=1`: print the installer command instead of running it.
 
@@ -118,15 +118,21 @@ These environment variables change where it downloads from:
 The repository must be public first, because release downloads from a private repository need a login. Then:
 1. **Bump the version** (semver; see D24 in `docs/PLAN.md` for what counts as major, minor or patch): change `VERSION`, and `VERSION = "…"` in `bin/240mp-splash-sync` and `bin/240mp-splash-install`. A test checks that they agree. Commit.
 2. **Build:** `python3 tools/build_assets.py`, then `python3 tools/make_release.py`.
-3. **Tag and publish:**
+3. **Tag and publish** (the tag is `v` plus `VERSION`, e.g. `v1.0.0`; the published `install.sh` expects exactly that):
    ```
-   git tag v0.1.0 && git push origin v0.1.0
-   gh release create v0.1.0 dist/release/install.sh \
+   git tag v1.0.0 && git push origin v1.0.0
+   gh release create v1.0.0 dist/release/install.sh \
      dist/release/240mp-splash-screen.tar.gz dist/release/SHA256SUMS \
-     --title "v0.1.0" --notes "..."
+     --title "v1.0.0" --notes "..."
    ```
    The notes must include "Requires 240-MP vYYYY.MM.DD or later" and the 240-MP version it was tested on.
 4. **Check it on a Pi:** `bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/latest/download/install.sh)`.
+
+**A beta** is the same with a pre-release version, e.g. `VERSION` `1.0.0-beta.1` and tag `v1.0.0-beta.1`, published with **`--prerelease`**. Without it, GitHub would treat the beta as the latest release. Install and check it with its own link (see the README):
+```
+bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/download/v1.0.0-beta.1/install.sh)
+```
+When v1.0.0 comes out, update the README's install section (see the note there).
 
 ### Testing a release build on the Pi before publishing
 

@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # 240mp-splash-screen installer entry point.
 #
-# From a release (downloads, verifies and runs the latest release):
+# From a release (downloads, verifies and runs that release):
 #   bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/latest/download/install.sh)
+# A release's install.sh fetches its own release (tools/make_release.py writes
+# the tag into RELEASE_TAG below), so a beta's install.sh installs that beta.
 #
 # From a copy of the repository (with the images built in dist/splash):
 #   sudo ./install.sh                 install or update
@@ -12,7 +14,7 @@
 #
 # Options are passed on to the installer, bin/240mp-splash-install (Python 3,
 # standard library only). Settings for the download:
-#   SPLASH_VERSION=v0.1.0       install that release instead of the latest
+#   SPLASH_VERSION=v1.0.0       install that release instead of this script's own
 #   SPLASH_RELEASE_URL=...      download from here instead of GitHub
 #                               (any curl URL, e.g. file:///path/to/release)
 #   SPLASH_INSTALL_PRINT=1      print the installer command instead of running it
@@ -20,6 +22,9 @@ set -euo pipefail
 
 REPO_URL="https://github.com/TheDotEater/240mp-splash-screen"
 TARBALL="240mp-splash-screen.tar.gz"
+# The release this script belongs to. Empty in the repository; the published
+# install.sh has it filled in by tools/make_release.py.
+RELEASE_TAG=""
 
 die() { echo "install.sh: $*" >&2; exit 1; }
 
@@ -55,6 +60,8 @@ if [[ -n "${SPLASH_RELEASE_URL:-}" ]]; then
     base="${SPLASH_RELEASE_URL%/}"
 elif [[ -n "${SPLASH_VERSION:-}" ]]; then
     base="$REPO_URL/releases/download/$SPLASH_VERSION"
+elif [[ -n "$RELEASE_TAG" ]]; then
+    base="$REPO_URL/releases/download/$RELEASE_TAG"
 else
     base="$REPO_URL/releases/latest/download"
 fi

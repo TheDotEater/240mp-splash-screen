@@ -7,28 +7,39 @@ https://github.com/user-attachments/assets/1e726d2a-4e8d-4f64-8803-f6ea975a8a16
 A boot splash screen for Raspberry Pi devices running [240-MP](https://github.com/anthonycaccese/240-mp).
 Instead of scrolling boot text, the Pi shows a static image that matches your current 240-MP color scheme.
 
-> **Status: early development, not released yet.** Tested on a Raspberry Pi 3B+ and a Raspberry Pi 4 (NTSC composite, with 240-MP's recommended `config.txt`). See [docs/PLAN.md](docs/PLAN.md) for the design and roadmap.
+> **Status: beta.** There's no official release yet; `v1.0.0-beta.1` is for anyone who'd like to try it early. Tested on a Raspberry Pi 3B+ and a Raspberry Pi 4 (NTSC composite, with 240-MP's recommended `config.txt`). See [docs/PLAN.md](docs/PLAN.md) for the design and roadmap.
 
 This is an independent add-on, not part of 240-MP. It only reads 240-MP's `config.json` and
 never modifies 240-MP's files or services.
 
 ## Installing
 
-**Once there's a release** (not yet), on the Pi:
+**You need:** 240-MP already installed on the Pi (Raspberry Pi OS Lite), with its autostart service, and SSH or a keyboard to run one command.
+
+### The beta (for now)
+
+On the Pi, run:
+
+```
+bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/download/v1.0.0-beta.1/install.sh)
+```
+
+This downloads the beta, checks it against its checksums, and runs the installer, which asks for your `sudo` password.
+
+**Known issue in the beta:** with any theme other than Video 1, 240-MP itself shows a Video 1 flash while it starts. That's a 240-MP bug, not this add-on. A fix is proposed in [240-MP PR #327](https://github.com/anthonycaccese/240-MP/pull/327); it will go away once a 240-MP release includes it.
+
+### Once v1.0.0 is released
+
+The beta link above won't be needed any more. Install, or update a beta install, with:
 
 ```
 bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/latest/download/install.sh)
 ```
 
-This downloads the latest release, checks it against its checksums, and runs the installer.
+<!-- At v1.0.0: make this the only install command, and drop the beta section and the "Once v1.0.0" heading. -->
 
-**Until then,** install from a copy of this repository that includes the built images in `dist/splash/`:
+### What the installer does
 
-```
-sudo ./install.sh
-```
-
-**What it does:**
 1. Checks that 240-MP is installed, and finds the user it runs as.
 2. If `config.txt` lacks `auto_initramfs=1` or `enable_uart=1`, asks before adding them.
 3. Installs the programs, images, initramfs hook and systemd units.
@@ -39,6 +50,10 @@ sudo ./install.sh
 - `sudo 240mp-splash-install --status` shows how the install went.
 - `240mp-splash-sync --status` explains which splash was chosen, and why.
 - `sudo 240mp-splash-install --uninstall` removes everything.
+
+### From the source code
+
+Only needed to change the splash images or work on the add-on. A clone doesn't include the built images; see [tools/README.md](tools/README.md) for building them and a release.
 
 ## Targets
 

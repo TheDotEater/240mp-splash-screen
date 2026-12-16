@@ -172,6 +172,39 @@ class InstallScript(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("couldn't download", res.stderr)
 
+    def test_published_script_fetches_its_own_release(self):
+        published = (self.release / "install.sh").read_text()
+        self.assertIn(f'RELEASE_TAG="v{mr.version()}"', published)
+        self.assertIn('RELEASE_TAG=""', (REPO / "install.sh").read_text())
+        # Without settings it downloads from its own tag. A fake curl fails
+        # at once, so nothing goes to the network.
+        fake = Path(self.tmp.name) / "fakebin"
+        fake.mkdir()
+        (fake / "curl").write_text("#!/bin/sh\nexit 22\n")
+        (fake / "curl").chmod(0o755)
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("SPLASH_RELEASE_URL", "SPLASH_VERSION")}
+        env.update(PATH=f"{fake}:{os.environ['PATH']}", SPLASH_INSTALL_PRINT="1")
+        res = subprocess.run(["bash", str(self.script)], capture_output=True, text=True, env=env)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("Downloading 240mp-splash-screen from https://github.com/TheDotEater/"
+                      f"240mp-splash-screen/releases/download/v{mr.version()}", res.stdout)
+        # SPLASH_VERSION still wins.
+        env["SPLASH_VERSION"] = "v9.9.9"
+        res = subprocess.run(["bash", str(self.script)], capture_output=True, text=True, env=env)
+        self.assertIn("releases/download/v9.9.9", res.stdout)
+
+    def test_tarball_keeps_the_repository_install_sh(self):
+        with tarfile.open(self.release / mr.TARBALL) as t:
+            name = next(n for n in t.getnames() if n.endswith("/install.sh"))
+            self.assertEqual(t.extractfile(name).read(), (REPO / "install.sh").read_bytes())
+
+    def test_build_refuses_install_sh_without_the_tag_line(self):
+        bad = Path(self.tmp.name) / "install.sh"
+        bad.write_text("#!/bin/sh\n")
+        with self.assertRaises(mr.ReleaseError):
+            mr.stamp_install(bad, "1.0.0")
+
     def test_repo_copy_installs_from_itself(self):
         res = self.run_script(REPO / "install.sh", "file:///unused", "--status")
         self.assertEqual(res.returncode, 0, res.stderr)

@@ -8,7 +8,8 @@
 Writes three files, the assets of a GitHub release. Their names don't change
 between versions, so .../releases/latest/download/<name> always works:
 
-  install.sh                    the installer entry point (bash <(curl ...))
+  install.sh                    the installer entry point (bash <(curl ...)),
+                                with RELEASE_TAG set so it fetches this release
   240mp-splash-screen.tar.gz    what a Pi needs, in the layout the installer
                                 expects (bin/, themes/, hooks/, systemd/,
                                 dist/splash/ with the images and SHA256SUMS)
@@ -131,6 +132,20 @@ def entries(repo, images, names, image_sums):
     return sorted(out)
 
 
+RELEASE_TAG_LINE = b'RELEASE_TAG=""\n'
+
+
+def stamp_install(path, v):
+    """The published install.sh: the repository's, with RELEASE_TAG set to this
+    release's tag (v + VERSION), so it downloads its own release. Pre-releases
+    such as 1.0.0-beta.1 are skipped by GitHub's releases/latest links."""
+    text = path.read_bytes()
+    if text.count(RELEASE_TAG_LINE) != 1:
+        raise ReleaseError('install.sh needs exactly one line RELEASE_TAG="" for the build '
+                           "to fill in")
+    return text.replace(RELEASE_TAG_LINE, f'RELEASE_TAG="v{v}"\n'.encode())
+
+
 def build_tarball(items, top, mtime):
     """A gzipped tar of ITEMS under TOP/, byte-for-byte reproducible."""
     raw = io.BytesIO()
@@ -166,7 +181,7 @@ def make_release(repo=REPO, images=None, out=None, allow_dirty=False):
                            "or pass --allow-dirty for a test build")
     tar = build_tarball(entries(repo, images, names, image_sums), f"{NAME}-{v}",
                         source_date(repo))
-    install = (repo / "install.sh").read_bytes()
+    install = stamp_install(repo / "install.sh", v)
     out.mkdir(parents=True, exist_ok=True)
     (out / TARBALL).write_bytes(tar)
     (out / "install.sh").write_bytes(install)
