@@ -66,7 +66,7 @@ PATH_UNIT = "240mp-splash-sync.path"       # from the .path.in template
 UNITS = STATIC_UNITS + (PATH_UNIT,)
 ENABLE = ("240mp-splash-redraw.service", "240mp-splash-sync.path", "240mp-splash-sync.timer",
           "240mp-splash-sync-shutdown.service", "240mp-splash-promote.service")
-TESTED_MODELS = ("Raspberry Pi 3 Model B Plus",)
+TESTED_MODELS = ("Raspberry Pi 3 Model B Plus", "Raspberry Pi 4 Model B")
 REBUILDING = "\nRebuilding the initramfs (this can take a few minutes)"
 
 

@@ -245,10 +245,56 @@ The real `240mp-*.tga` images were installed in `/lib/firmware`, with the genera
   - The installer then ran from the unpacked copy: files, initramfs (9 of 9), trial staged, `reboot 0 tryboot`.
 - **Confirmed:** `--status` said `installed` after the trial boot, so the downloaded release promoted itself the same way as a repo-copy install.
 
+## Pi 4, 2026-12-15: full pass (kit, release install, everyday use, uninstall)
+
+**Setup:**
+- **Hardware and software:** Raspberry Pi 4 Model B Rev 1.4, kernel `6.18.65+rpt-rpi-v8`, firmware 2026-09-14 (`a869839`), bootloader EEPROM 2026-11-17.
+- **Display:** composite NTSC on the same CRT, HDMI unplugged.
+- **Config: 240-MP's recommended composite `config.txt`** (its `INSTALL.md`): `vc4-fkms-v3d,cma-256`, `rpivid-v4l2`, `enable_tvout=1`, `sdtv_mode=0`, `sdtv_aspect=1`, `disable_overscan=1`, plus its Pi 4 overclock. No `enable_uart=1` at first.
+  - **Earlier, the same config had given no composite picture** on this Pi, so it had been switched to full KMS (`vc4-kms-v3d,cma-512,composite=1`, 240-MP's Pi 5 line) plus `video=Composite-1:720x480@60ie` in `cmdline.txt`. Re-applied exactly, 240-MP's config worked, and all testing used it. Full KMS on the Pi 4 is future work (see `docs/PLAN.md` §13).
+  - The firmware adds `video=Composite-1:720x480@60i` and `8250.nr_uarts=0` itself.
+
+**Kit (`hwtest/`), all via tryboot:**
+
+| Run | What was on screen | Boot |
+|---|---|---|
+| baseline | Normal boot text | 2.3 s kernel + 16.1 s userspace = 18.4 s |
+| tryboot-check | Normal (by design) | Test cmdline used: **U12 pass** |
+| after-tryboot (plain reboot) | Normal | Normal files: **one-shot** |
+| candidate + `240mp-video-1.tga` | Splash from ~2–3 s, a brief flicker with a rolling effect at the handover (perhaps a little longer than on the 3B+), splash again until 240-MP; no text | OK (2.27 + 16.07 s); redraw 45 ms after the handover |
+| candidate + `240mp-amber.tga` | Amber splash, no text: **U2 pass** | OK (2.28 + 16.07 s); redraw ~90 ms |
+| serial-only (UART off, no tty console) | Splash A, then **hung**; a power cycle came back on the normal files: **U11 confirmed** | Hang |
+
+**Findings:**
+1. **Everything that worked on the 3B+ works on the Pi 4**, with no code changes: tryboot, the splash (U1), cmdline-only switching (U2), the redraw after the handover (U14), and the console hang (U11) with the same cause and the same recovery.
+2. **Same framebuffers as the 3B+:** firmware `simple-framebuffer` 720x480x32 at 0.86 s, then `vc4drmfb` 720x480 16 bpp.
+3. **Faster boot:** the handover comes at about 6.3 s (3B+: about 14 s), and 240-MP starts at about 12.3 s. The splash shows from about 2–3 s after power-on (3B+: about 5 s). The splash adds no boot time.
+4. **The handover flicker** is like the 3B+'s and "nothing too jarring", maybe slightly longer by eye. The redraw lands 40–90 ms after the handover, so the difference likely comes from how the Pi 4 resets the composite signal. Not a blocker.
+5. **Initramfs rebuild: 19.3 s** (3B+: about 75 s).
+6. **Composite with HDMI connected** (installed product, cold boot, HDMI0, run twice): **everything stayed on composite.** The splash and 240-MP showed on the CRT as normal, and the HDMI screen got nothing. The framebuffer stayed 720x480 16 bpp, and the redraw and blanking were as usual (boot 2.27 + 15.98 s). That's the opposite of the 3B+ (finding 14), where HDMI took over. On the Pi 4, `enable_tvout=1` selects composite; on the Pi 0–3 composite only works with HDMI unplugged (U1). Either way the splash follows whichever output 240-MP uses.
+
+**Installer, from a release build** (`SPLASH_RELEASE_URL=file://…`):
+- Verified the checksum and printed "Version 0.1.0", plus the untested-model note (the Pi 4 is now on the tested list).
+- **Asked only about `enable_uart=1`** (`auto_initramfs=1` was present); answered yes.
+- Files, units, initramfs (9 of 9), trial staged. The trial cmdline kept every other token and removed `console=tty1`.
+- **`--status`: `installed`.** `cmdline.txt` had the splash settings and no trial marker, `tryboot.txt` was gone.
+
+**Everyday use:**
+- Theme changes (Late Night, Synthwave, Terminal) synced at once, and the next boot showed the right splash through the handover into 240-MP. Same through 240-MP's Quit (power off) and on power-on. Exit to Terminal: black.
+- **Redraw and blanking:** first redraw 40 ms after the handover. 240-MP took DRM master at 13.7 s and replaced the splash's framebuffer at 16.8 s; the console framebuffer was blanked 1 s later.
+- I2 showed in 240-MP's settings, as expected: this Pi has stock 240-MP v2026.09.14.
+
+**Bug found and fixed: path-started syncs were labelled `timer`** in `--status`.
+- The catch-up timer runs once per boot, yet "changed … [timer]" entries appeared 15 minutes and 23 seconds after that boot's timer run. They were the path unit.
+- **Cause:** the path unit and the timer started the same `240mp-splash-sync.service`, and systemd kept the timer's `TRIGGER_UNIT` for later path-started runs.
+- **Fix:** the timer now starts its own `240mp-splash-sync-catchup.service`; both services set `SPLASH_TRIGGER`, and the helper ignores `TRIGGER_UNIT`.
+- **Verified on the Pi 4:** after re-running the installer (the update path, "Updated … no reboot needed"), the timer's run was labelled `timer` and a theme change after it `path`.
+
+**Uninstall:** disabled the enabled units and stopped the two sync services with no warnings, removed our `config.txt` line (`enable_uart=1`), and rebuilt the initramfs. `cmdline.txt` was back to stock with `console=tty1`, no `240mp-splash*` units were left, and the next boot showed normal boot text.
+
 ## Still to test
 
-- **I3:** `bin/240mp-splash-redraw` on hardware. Check for no black gap before 240-MP's first frame, blanking in the journal, and black on Exit to Terminal and on reboot.
-
+- **An HDMI config** (240-MP's "Option 2: HDMI") on the 3B+ and the Pi 4: future work, for when HDMI support is considered. So far only "HDMI plugged in alongside the composite config" was tried, on both.
+- **Full KMS on the Pi 4** (`vc4-kms-v3d,composite=1`): future work, not needed for the first release.
 - Optional: diagnose finding 13 (persistent journal, watch for a double boot).
 - What text `serial-tty3` showed, and where it came from.
-- The Pi 4.

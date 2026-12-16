@@ -3,7 +3,7 @@
 A boot splash screen for Raspberry Pi devices running [240-MP](https://github.com/anthonycaccese/240-mp).
 Instead of scrolling boot text, the Pi shows a static image that matches your current 240-MP color scheme.
 
-> **Status: early development, not released yet.** It works on the developer's Raspberry Pi 3B+ (NTSC composite); the installer is being tested. See [docs/PLAN.md](docs/PLAN.md) for the design and roadmap.
+> **Status: early development, not released yet.** Tested on a Raspberry Pi 3B+ and a Raspberry Pi 4 (NTSC composite, with 240-MP's recommended `config.txt`). See [docs/PLAN.md](docs/PLAN.md) for the design and roadmap.
 
 This is an independent add-on, not part of 240-MP. It only reads 240-MP's `config.json` and
 never modifies 240-MP's files or services.
@@ -28,7 +28,7 @@ sudo ./install.sh
 1. Checks that 240-MP is installed, and finds the user it runs as.
 2. If `config.txt` lacks `auto_initramfs=1` or `enable_uart=1`, asks before adding them.
 3. Installs the programs, images, initramfs hook and systemd units.
-4. Rebuilds the initramfs (a minute or two on a Pi 3B+).
+4. Rebuilds the initramfs (about 20 s on a Pi 4, a minute or two on a Pi 3B+).
 5. Reboots **once** into a trial boot with the new boot settings. Only if that boot works are the settings made permanent. If the Pi hangs instead, unplugging and replugging it brings back the previous settings.
 
 **Afterwards:**
@@ -39,11 +39,14 @@ sudo ./install.sh
 ## Targets
 
 - Raspberry Pi 3B+ and Raspberry Pi 4, composite (CRT) and HDMI output
+  - **Tested:** both, on NTSC composite, using 240-MP's recommended composite `config.txt` (on the Pi 4 that's the `vc4-fkms-v3d` driver).
+  - **Not yet tested:** HDMI setups (240-MP's HDMI `config.txt`), and the Pi 4 with the full KMS driver (`vc4-kms-v3d`).
+  - **HDMI cable plugged into a composite setup:** a Pi 3B+ switches everything to HDMI (the splash is small in the centre there); a Pi 4 stays on composite.
 - Raspberry Pi 5 and later: best effort
 
 ## Video standards: NTSC only for now
 
-Only **NTSC composite** has been tested (on a Raspberry Pi 3B+ and a CRT). **PAL is untested and may not work:** the splash could be missing, misplaced or the wrong shape on a PAL setup.
+Only **NTSC composite** has been tested (on a Raspberry Pi 3B+ and a Raspberry Pi 4, with a CRT). **PAL is untested and may not work:** the splash could be missing, misplaced or the wrong shape on a PAL setup.
 
 **Are you in a PAL region? Testing help is welcome.** Please open an issue with:
 - what you saw: did the splash appear, and was it centred and the right shape?

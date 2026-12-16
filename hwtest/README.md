@@ -1,4 +1,4 @@
-# Hardware test kit (Pi 3B+)
+# Hardware test kit (Pi 3B+ and Pi 4)
 
 Before we write the real installer, this kit answers the open hardware questions in `docs/PLAN.md` (U1, U2, U4, U9, U11, U12, U13). It applies **one** boot configuration ("profile") at a time and saves logs after each boot. When it asks, you note what you saw on screen.
 

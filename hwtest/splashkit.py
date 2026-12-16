@@ -355,7 +355,9 @@ def cmd_preflight(args, p=None):
         fail("not root (use sudo)")
 
     model = p.model.read_text().strip("\0\n ") if p.model.exists() else "unknown"
-    (ok if "3 Model B Plus" in model else warn)(f"model: {model} (this kit targets the Pi 3B+)")
+    tested = ("3 Model B Plus", "4 Model B")
+    (ok if any(t in model for t in tested) else warn)(
+        f"model: {model} (this kit was used on the Pi 3B+ and the Pi 4)")
 
     if not p.boot.is_dir():
         fail(f"{p.boot} not found (expected Raspberry Pi OS Bookworm or later)")

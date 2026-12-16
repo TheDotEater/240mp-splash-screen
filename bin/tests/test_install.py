@@ -185,6 +185,16 @@ class FakePi(unittest.TestCase):
 
 
 class Install(FakePi):
+    def test_tested_models_get_no_warning(self):
+        for model, warned in (("Raspberry Pi 3 Model B Plus Rev 1.3", False),
+                              ("Raspberry Pi 4 Model B Rev 1.4", False),
+                              ("Raspberry Pi 5 Model B Rev 1.0", True)):
+            with self.subTest(model):
+                self.p.model.write_text(model + "\0")
+                code, out = self.main("--yes", "--no-reboot")
+                self.assertEqual(code, 0, out)
+                self.assertEqual("hasn't been tested" in out, warned, out)
+
     def test_fresh_install_stages_trial_only(self):
         code, out = self.main("--yes")
         self.assertEqual(code, 0, out)
