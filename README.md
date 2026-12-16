@@ -82,6 +82,8 @@ PAL support, including a PAL option in the installer, is planned future work (se
 
 ## Credits
 
+[240-MP](https://github.com/anthonycaccese/240-mp), by anthonycaccese, is the retro media player this add-on is built for. Without it, this project wouldn't exist. The splash colours come from 240-MP's color schemes, and the fonts are the ones 240-MP uses.
+
 The boot-image mechanism (kernel `fullscreen_logo` and initramfs firmware) follows the approach of
 [raspberrypi/rpi-splash-screen-support](https://github.com/raspberrypi/rpi-splash-screen-support).
 
