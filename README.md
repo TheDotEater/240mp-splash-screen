@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/1e726d2a-4e8d-4f64-8803-f6ea975a8a16
+
 # 240mp-splash-screen
 
 A boot splash screen for Raspberry Pi devices running [240-MP](https://github.com/anthonycaccese/240-mp).
