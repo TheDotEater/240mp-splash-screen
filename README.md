@@ -85,6 +85,8 @@ PAL support, including a PAL option in the installer, is planned future work (se
 The boot-image mechanism (kernel `fullscreen_logo` and initramfs firmware) follows the approach of
 [raspberrypi/rpi-splash-screen-support](https://github.com/raspberrypi/rpi-splash-screen-support).
 
+**Transparency note:** this project was developed with heavy use of Claude Code (an AI coding assistant). I've reviewed the work and tested it on my own 3B+ and Pi 4 (installing, everyday use, updating and uninstalling) to make sure it won't harm an existing 240-MP setup. It never modifies 240-MP itself, and uninstalling restores the original boot settings.
+
 ## License
 
 This project is licensed under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
