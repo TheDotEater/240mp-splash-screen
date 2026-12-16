@@ -132,7 +132,7 @@ The repository must be public first, because release downloads from a private re
 ```
 bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/download/v1.0.0-beta.1/install.sh)
 ```
-When v1.0.0 comes out, update the README's install section (see the note there).
+For each new beta, update the beta command and version in the README to the new tag. When v1.0.0 comes out, update the README's install section (see the note there).
 
 ### Testing a release build on the Pi before publishing
 

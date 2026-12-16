@@ -39,7 +39,7 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = "1.0.0-beta.1"
+VERSION = "1.0.0-beta.2"
 TOKEN = "fullscreen_logo_name"
 TOKEN_RE = re.compile(r"(?<!\S)" + TOKEN + r"=(\S*)")
 # 240-MP installs (any one means it's here): docs/PLAN.md D9

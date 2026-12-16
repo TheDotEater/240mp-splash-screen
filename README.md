@@ -7,7 +7,7 @@ https://github.com/user-attachments/assets/1e726d2a-4e8d-4f64-8803-f6ea975a8a16
 A boot splash screen for Raspberry Pi devices running [240-MP](https://github.com/anthonycaccese/240-mp).
 Instead of scrolling boot text, the Pi shows a static image that matches your current 240-MP color scheme.
 
-> **Status: beta.** There's no official release yet; `v1.0.0-beta.1` is for anyone who'd like to try it early. Tested on a Raspberry Pi 3B+ and a Raspberry Pi 4 (NTSC composite, with 240-MP's recommended `config.txt`). See [docs/PLAN.md](docs/PLAN.md) for the design and roadmap.
+> **Status: beta.** There's no official release yet; the latest beta, `v1.0.0-beta.2`, is for anyone who'd like to try it early. Tested on a Raspberry Pi 3B+ and a Raspberry Pi 4 (NTSC composite, with 240-MP's recommended `config.txt`). See [docs/PLAN.md](docs/PLAN.md) for the design and roadmap.
 
 This is an independent add-on, not part of 240-MP. It only reads 240-MP's `config.json` and
 never modifies 240-MP's files or services.
@@ -21,10 +21,10 @@ never modifies 240-MP's files or services.
 On the Pi, run:
 
 ```
-bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/download/v1.0.0-beta.1/install.sh)
+bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/download/v1.0.0-beta.2/install.sh)
 ```
 
-This downloads the beta, checks it against its checksums, and runs the installer, which asks for your `sudo` password.
+This downloads the beta, checks it against its checksums, and runs the installer, which asks for your `sudo` password. Running the same command on a Pi with an earlier beta updates it.
 
 **Known issue in the beta:** with any theme other than Video 1, 240-MP itself shows a Video 1 flash while it starts. That's a 240-MP bug, not this add-on. A fix is proposed in [240-MP PR #327](https://github.com/anthonycaccese/240-MP/pull/327); it will go away once a 240-MP release includes it.
 
