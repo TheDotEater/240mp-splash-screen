@@ -67,12 +67,18 @@ Only needed to change the splash images or work on the add-on. A clone doesn't i
 
 Only **NTSC composite** has been tested (on a Raspberry Pi 3B+ and a Raspberry Pi 4, with a CRT). **PAL is untested and may not work:** the splash could be missing, misplaced or the wrong shape on a PAL setup.
 
-**Are you in a PAL region? Testing help is welcome.** Please open an issue with:
+**Are you in a PAL region? Testing help is welcome.** Please open an issue with the **Hardware or PAL test report** form. It asks for:
 - what you saw: did the splash appear, and was it centred and the right shape?
 - your Pi model;
 - your `config.txt` video settings (`sdtv_mode`, `sdtv_aspect`, overscan).
 
 PAL support, including a PAL option in the installer, is planned future work (see [docs/PLAN.md](docs/PLAN.md), section 9a).
+
+## Help and contributing
+
+- **Questions:** [Q&A Discussions](https://github.com/TheDotEater/240mp-splash-screen/discussions/categories/q-a). **Ideas:** [Ideas Discussions](https://github.com/TheDotEater/240mp-splash-screen/discussions/categories/ideas).
+- **Bugs and hardware reports:** [Issues](https://github.com/TheDotEater/240mp-splash-screen/issues/new/choose). Problems in 240-MP itself go to [240-MP's tracker](https://github.com/anthonycaccese/240-MP/issues).
+- **Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md). **Security problems:** see [SECURITY.md](SECURITY.md).
 
 ## Credits
 

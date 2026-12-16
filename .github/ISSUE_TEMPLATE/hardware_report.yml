@@ -1,0 +1,88 @@
+name: Hardware or PAL test report
+description: Tried the splash on a Pi model or video setup that isn't tested yet (PAL, HDMI, Pi 5, ...)? Share how it went.
+title: "[Hardware] "
+labels: ["hardware report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Reports that it **works** are just as useful as reports that it doesn't.
+        So far only NTSC composite on a Raspberry Pi 3B+ and a Raspberry Pi 4 has been tested.
+
+  - type: dropdown
+    id: model
+    attributes:
+      label: Raspberry Pi model
+      options:
+        - Raspberry Pi 3B+
+        - Raspberry Pi 4
+        - Raspberry Pi 3B
+        - Raspberry Pi 5
+        - Other (say below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: output
+    attributes:
+      label: Video output
+      options:
+        - Composite, PAL
+        - Composite, NTSC
+        - HDMI
+        - Other (say below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: config
+    attributes:
+      label: Which config.txt?
+      options:
+        - 240-MP's recommended config, unchanged
+        - 240-MP's recommended config, with changes (say below)
+        - My own config
+    validations:
+      required: true
+
+  - type: dropdown
+    id: splash
+    attributes:
+      label: Did the splash appear?
+      options:
+        - Yes, the whole way until 240-MP started
+        - Yes, but it disappeared or flickered partway (say below)
+        - No
+        - The Pi didn't boot (and recovered after unplugging and replugging)
+    validations:
+      required: true
+
+  - type: textarea
+    id: looks
+    attributes:
+      label: How did it look?
+      description: Was it centred, the right shape, cropped? Any boot text over it? How long before it appeared? A photo or short video helps a lot.
+    validations:
+      required: true
+
+  - type: textarea
+    id: video-settings
+    attributes:
+      label: Video settings
+      description: Your `config.txt` video lines (`sdtv_mode`, `sdtv_aspect`, overscan, `dtoverlay=vc4-...`, any `hdmi_*`), and anything video-related in `cmdline.txt`.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: install-status
+    attributes:
+      label: Install status
+      description: Output of `sudo 240mp-splash-install --status`
+      render: text
+
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else?
+      description: 240-MP version, TV model, anything you changed.

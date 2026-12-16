@@ -324,6 +324,7 @@ Places where official 240-MP support would improve things:
 ## 12. Repo and release plan
 
 - **Private repo** until the first release is ready; then make it public.
+- **Repo settings (2026-12-16):** Issues with forms (bug report, hardware/PAL test report; blank issues off; links to Q&A, Ideas, 240-MP's tracker and private security reports), Discussions with a form for Q&A; Ideas stays free-form (feature requests go there), topics, Projects and Wiki off, squash merges only (PR title and body; merged branches kept). `SECURITY.md`, `CONTRIBUTING.md` and a PR template.
 - **Initial commit: scaffolding only:** README stub, `.gitignore`, `LICENSE` placeholder (pending D14), empty directory skeleton with `.gitkeep` files, and `docs/PLAN.md` (this document). No working code in the first commit.
 - **Before going public:**
   - Scan files and history for secrets and personal paths.
@@ -331,6 +332,7 @@ Places where official 240-MP support would improve things:
   - ~~Choose a license~~ GPL-3.0-or-later (D14).
   - Add attribution for `raspberrypi/rpi-splash-screen-support` (mechanism and image requirements).
   - ~~Switch the installer docs to the `curl` one-liner once release assets exist.~~ The README gives the beta command (D25) and the `releases/latest` one-liner "once v1.0.0 is released"; at v1.0.0 make the latter the only one (a comment in the README marks it).
+  - **Right after going public** (both need a public repo on the free plan): add the ruleset "Protect main" (block deletion and force-pushes on the default branch), and turn on private vulnerability reporting (Settings → Security, which `SECURITY.md` relies on).
   - **Last step after going public:** publish `v1.0.0-beta.1` as a pre-release (D25; see `tools/README.md`).
   - Publish: see `tools/README.md` "Publishing a release".
   - Verify uninstall fully reverses an install.

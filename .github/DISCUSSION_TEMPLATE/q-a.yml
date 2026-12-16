@@ -1,0 +1,40 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Questions about installing or using 240mp-splash-screen. For questions about 240-MP itself, see [240-MP's discussions](https://github.com/anthonycaccese/240-MP/discussions).
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+    validations:
+      required: true
+
+  - type: dropdown
+    id: model
+    attributes:
+      label: Raspberry Pi model
+      options:
+        - Raspberry Pi 3B+
+        - Raspberry Pi 4
+        - Raspberry Pi 3B
+        - Raspberry Pi 5
+        - Other / not relevant
+
+  - type: dropdown
+    id: output
+    attributes:
+      label: Video output
+      options:
+        - Composite, NTSC
+        - Composite, PAL
+        - HDMI
+        - Other / not relevant
+
+  - type: textarea
+    id: status
+    attributes:
+      label: Status output (if installed)
+      description: Output of `sudo 240mp-splash-install --status` and `240mp-splash-sync --status`
+      render: text

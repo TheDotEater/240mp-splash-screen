@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or help installing
+    url: https://github.com/TheDotEater/240mp-splash-screen/discussions/categories/q-a
+    about: Ask in Q&A Discussions.
+  - name: Idea or feature request
+    url: https://github.com/TheDotEater/240mp-splash-screen/discussions/categories/ideas
+    about: Share it in Ideas Discussions.
+  - name: A problem in 240-MP itself
+    url: https://github.com/anthonycaccese/240-MP/issues
+    about: 240-MP is a separate project; report its bugs on its own tracker.
+  - name: Security problem
+    url: https://github.com/TheDotEater/240mp-splash-screen/security/advisories/new
+    about: Report it privately, not in a public issue (see SECURITY.md).

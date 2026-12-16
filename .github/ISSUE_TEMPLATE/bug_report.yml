@@ -1,0 +1,101 @@
+name: Bug report
+description: Something about the boot splash or its installer isn't working.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! This tracker is for **240mp-splash-screen** only.
+        Problems in 240-MP itself (for example the Video 1 flash while 240-MP starts) belong on [240-MP's tracker](https://github.com/anthonycaccese/240-MP/issues).
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see on screen, and when (power-on, the handover, 240-MP starting, shutdown)? A photo or video helps a lot.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: model
+    attributes:
+      label: Raspberry Pi model
+      options:
+        - Raspberry Pi 3B+
+        - Raspberry Pi 4
+        - Raspberry Pi 3B
+        - Raspberry Pi 5
+        - Other (say below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: output
+    attributes:
+      label: Video output
+      options:
+        - Composite, NTSC
+        - Composite, PAL
+        - HDMI
+        - Other (say below)
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: 240-MP version, and the version shown by `sudo 240mp-splash-install --status`.
+      placeholder: "240-MP v2026.09.14, 240mp-splash-screen 1.0.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: install-status
+    attributes:
+      label: Install status
+      description: Output of `sudo 240mp-splash-install --status`
+      render: text
+
+  - type: textarea
+    id: sync-status
+    attributes:
+      label: Splash choice
+      description: Output of `240mp-splash-sync --status`
+      render: text
+
+  - type: textarea
+    id: boot-files
+    attributes:
+      label: Boot settings
+      description: |
+        Output of `cat /boot/firmware/cmdline.txt` and `grep -v '^#' /boot/firmware/config.txt`.
+        Please use the file, not `/proc/cmdline`: that one includes your Pi's MAC address.
+      render: text
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (optional)
+      description: For problems at the handover, the output of `journalctl -b -u 240mp-splash-redraw --no-pager`
+      render: text
+
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else?
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the existing issues for this problem.
+          required: true
