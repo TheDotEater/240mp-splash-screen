@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # 240mp-splash-screen: pick the next boot's splash for 240-MP's theme, once.
-# Started by 240mp-splash-sync.path (240-MP saved its settings) and
-# 240mp-splash-sync.timer (catch-up after boot). See bin/240mp-splash-sync.
+# Started by 240mp-splash-sync.path when 240-MP saves its settings. The timer
+# starts 240mp-splash-sync-catchup.service instead, so runs are labelled
+# correctly. See bin/240mp-splash-sync.
 [Unit]
 Description=240-MP splash: match the boot splash to 240-MP's theme
 RequiresMountsFor=/boot/firmware /var/lib
@@ -12,6 +13,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
+Environment=SPLASH_TRIGGER=path
 ExecStart=/usr/bin/python3 -I /opt/240mp-splash/240mp-splash-sync
 # Never compete with 240-MP for the CPU or the SD card.
 Nice=19

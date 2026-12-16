@@ -476,17 +476,17 @@ def run_sync(p, dry_run):
     return code
 
 
+TRIGGER_LABELS = {"path": "path (240-MP saved its settings)",
+                  "timer": "timer (catch-up after boot)"}
+
+
 def trigger():
-    """What started this run: our shutdown unit sets SPLASH_TRIGGER; systemd sets
-    TRIGGER_UNIT for runs started by a .path or .timer unit."""
-    if os.environ.get("SPLASH_TRIGGER"):
-        return os.environ["SPLASH_TRIGGER"]
-    unit = os.environ.get("TRIGGER_UNIT", "")
-    if unit.endswith(".path"):
-        return "path (240-MP saved its settings)"
-    if unit.endswith(".timer"):
-        return "timer (catch-up after boot)"
-    return unit or "manual"
+    """What started this run. Each of our units sets SPLASH_TRIGGER (path, timer,
+    shutdown; the installer sets its own), so a run from a shell is "manual".
+    systemd's TRIGGER_UNIT isn't used: on the Pi 4 it kept the timer's value for
+    later path-started runs of the same service."""
+    t = os.environ.get("SPLASH_TRIGGER", "")
+    return TRIGGER_LABELS.get(t, t) or "manual"
 
 
 def load_status(p):

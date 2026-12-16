@@ -221,15 +221,27 @@ class History(FakeRoot):
 
     def test_trigger_is_recorded(self):
         for env, expected in (({}, "manual"),
-                              ({"TRIGGER_UNIT": "240mp-splash-sync.path"}, "path"),
-                              ({"TRIGGER_UNIT": "240mp-splash-sync.timer"}, "timer"),
-                              ({"SPLASH_TRIGGER": "shutdown"}, "shutdown")):
+                              ({"SPLASH_TRIGGER": "path"}, "path (240-MP saved its settings)"),
+                              ({"SPLASH_TRIGGER": "timer"}, "timer (catch-up after boot)"),
+                              ({"SPLASH_TRIGGER": "shutdown"}, "shutdown"),
+                              ({"SPLASH_TRIGGER": "install"}, "install")):
             with self.subTest(expected):
                 os.environ.update(env)
                 self.run_sync()
-                self.assertTrue(self.status()["trigger"].startswith(expected))
+                self.assertEqual(self.status()["trigger"], expected)
                 for k in env:
                     del os.environ[k]
+
+    def test_stale_trigger_unit_is_ignored(self):
+        # Pi 4, 2026-12-15: systemd kept TRIGGER_UNIT at the timer's value for
+        # later path-started runs, so only SPLASH_TRIGGER counts.
+        os.environ["TRIGGER_UNIT"] = "240mp-splash-sync.timer"
+        os.environ["SPLASH_TRIGGER"] = "path"
+        self.run_sync()
+        self.assertEqual(self.status()["trigger"], "path (240-MP saved its settings)")
+        del os.environ["SPLASH_TRIGGER"]
+        self.run_sync()
+        self.assertEqual(self.status()["trigger"], "manual")
 
     def test_history_keeps_earlier_syncs_newest_first(self):
         for name in ("Amber", "Terminal", "Synthwave"):
@@ -251,7 +263,7 @@ class History(FakeRoot):
         self.scheme("Amber")
         self.run_sync()
         del os.environ["SPLASH_TRIGGER"]
-        os.environ["TRIGGER_UNIT"] = "240mp-splash-sync.timer"
+        os.environ["SPLASH_TRIGGER"] = "timer"
         self.run_sync()
         out = io.StringIO()
         with redirect_stdout(out):

@@ -199,6 +199,9 @@ class Install(FakePi):
         path_unit = (self.p.units / "240mp-splash-sync.path").read_text()
         self.assertIn("PathChanged=/home/pi/.local/share/240-MP/config.json", path_unit)
         self.assertNotIn("@", path_unit)
+        for u in inst.STATIC_UNITS:
+            self.assertTrue((self.p.units / u).is_file(), u)
+        self.assertIn("240mp-splash-sync-catchup.service", inst.STATIC_UNITS)
         # commands
         self.assertTrue(self.ran("systemctl", "enable", "240mp-splash-promote.service"))
         self.assertTrue(self.ran("update-initramfs"))
@@ -386,6 +389,7 @@ class Uninstall(FakePi):
         self.assertEqual(len(disabled), 1)
         self.assertNotIn("240mp-splash-sync.service", disabled[0])     # no [Install]: stop only
         self.assertTrue(self.ran("systemctl", "stop", "240mp-splash-sync.service"))
+        self.assertTrue(self.ran("systemctl", "stop", "240mp-splash-sync-catchup.service"))
         self.assertIn(inst.REBUILDING, out)
         self.assertTrue(self.ran("update-initramfs"))
 

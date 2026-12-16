@@ -187,6 +187,7 @@ Because 240-MP's autostart service powers the Pi off on quit, the shutdown-time 
 - **The boot-time sync is a timer** (`240mp-splash-sync.timer`, 90 s after boot, idle priority), not the shutdown unit's `ExecStart`. `240mp.service` is `After=multi-user.target`, so a sync in the boot transaction would delay 240-MP. The shutdown unit's `ExecStart` is `/bin/true`.
 - **The path unit also watches `custom_color_schemes.json`**, since a custom scheme can override a built-in name. It's a template (`.path.in`), filled in from `data_dir` by the installer (D19).
 - **No `--now` flag:** a plain `240mp-splash-sync` run already syncs immediately.
+- **Each trigger has its own service** (changed 2026-12-15): the timer starts `240mp-splash-sync-catchup.service` and the path unit `240mp-splash-sync.service`, each setting `SPLASH_TRIGGER`. With one shared service, systemd's `TRIGGER_UNIT` kept the timer's value, so path-started syncs were labelled `timer` in `--status` (found on the Pi 4).
 
 ### 6.6 Installer (`install.sh`)
 

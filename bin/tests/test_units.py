@@ -48,17 +48,29 @@ class Units(unittest.TestCase):
         self.assertIn("PathChanged=/home/pi/.local/share/240-MP/custom_color_schemes.json",
                       rendered)
 
-    def test_triggers_start_the_sync_service(self):
+    def test_each_trigger_starts_its_own_labelled_service(self):
+        # Pi 4, 2026-12-15: with one shared service, path-started runs were
+        # labelled "timer" (systemd kept the timer's TRIGGER_UNIT).
         path = parse(render(UNITS / "240mp-splash-sync.path.in"))
         self.assertEqual(path["Path"]["Unit"], "240mp-splash-sync.service")
         timer = parse((UNITS / "240mp-splash-sync.timer").read_text())
         self.assertIn("OnBootSec", timer["Timer"])
-        self.assertTrue((UNITS / "240mp-splash-sync.service").is_file())
+        self.assertEqual(timer["Timer"]["Unit"], "240mp-splash-sync-catchup.service")
+        for name, label in (("240mp-splash-sync.service", "path"),
+                            ("240mp-splash-sync-catchup.service", "timer")):
+            with self.subTest(name):
+                u = parse((UNITS / name).read_text())
+                self.assertEqual(u["Service"]["Environment"], f"SPLASH_TRIGGER={label}")
+                self.assertEqual(u["Service"]["Type"], "oneshot")
+                self.assertIn("240mp-splash-sync", u["Service"]["ExecStart"])
+                self.assertFalse(u.has_section("Install"))   # started only by its trigger
 
-    def test_sync_service_has_no_start_limit(self):
+    def test_sync_services_have_no_start_limit(self):
         # Seen on the 3B+ 2026-12-14: stepping through themes hit start-limit-hit.
-        u = parse((UNITS / "240mp-splash-sync.service").read_text())
-        self.assertEqual(u["Unit"]["StartLimitIntervalSec"], "0")
+        for name in ("240mp-splash-sync.service", "240mp-splash-sync-catchup.service"):
+            with self.subTest(name):
+                u = parse((UNITS / name).read_text())
+                self.assertEqual(u["Unit"]["StartLimitIntervalSec"], "0")
 
     def test_shutdown_sync_stops_after_240mp_with_boot_mounted(self):
         u = parse((UNITS / "240mp-splash-sync-shutdown.service").read_text())

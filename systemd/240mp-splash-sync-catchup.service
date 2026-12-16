@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# 240mp-splash-screen: the catch-up sync, started by 240mp-splash-sync.timer.
+# A separate unit from 240mp-splash-sync.service (the path unit's) so each run
+# is labelled by what started it: systemd's TRIGGER_UNIT stayed at the timer's
+# value for later path-started runs of a shared service (Pi 4, 2026-12-15).
+[Unit]
+Description=240-MP splash: catch-up sync after boot
+RequiresMountsFor=/boot/firmware /var/lib
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+Environment=SPLASH_TRIGGER=timer
+ExecStart=/usr/bin/python3 -I /opt/240mp-splash/240mp-splash-sync
+# Never compete with 240-MP for the CPU or the SD card.
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+# A kernel update means re-checking every initramfs with lsinitramfs (slow on a 3B+).
+TimeoutStartSec=5min

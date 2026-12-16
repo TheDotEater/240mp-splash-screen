@@ -60,8 +60,8 @@ INSTALL_MARKERS = ("opt/240mp", "usr/local/bin/240mp", "etc/systemd/system/240mp
 PROGRAMS = ("240mp-splash-sync", "240mp-splash-redraw", "240mp-splash-install")
 ON_PATH = ("240mp-splash-sync", "240mp-splash-install")
 STATIC_UNITS = ("240mp-splash-redraw.service", "240mp-splash-sync.service",
-                "240mp-splash-sync.timer", "240mp-splash-sync-shutdown.service",
-                "240mp-splash-promote.service")
+                "240mp-splash-sync.timer", "240mp-splash-sync-catchup.service",
+                "240mp-splash-sync-shutdown.service", "240mp-splash-promote.service")
 PATH_UNIT = "240mp-splash-sync.path"       # from the .path.in template
 UNITS = STATIC_UNITS + (PATH_UNIT,)
 ENABLE = ("240mp-splash-redraw.service", "240mp-splash-sync.path", "240mp-splash-sync.timer",
