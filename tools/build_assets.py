@@ -8,10 +8,12 @@ Run on a development machine, not on the Pi:
 
 Inputs:
 - themes/themes.json   palettes, output file names, the fallback's text
-- assets/logo.svg      pixel-art logo: straight-line <path>s on a whole-number viewBox
+- assets/logo.svg      240-MP's logo: straight-line <path>s on a whole-number viewBox
 - assets/fonts/        VCR OSD Mono (Unifont for lines with non-ASCII characters)
 
-The logo is rasterised here, exactly, one viewBox unit per grid cell.
+The logo is rasterised here, exactly, one viewBox unit per grid cell. If any
+edge sits on a half unit (240-MP's logo does), it uses two cells per unit
+instead, so the shape stays centred; the logo's size on screen is the same.
 ImageMagick's SVG renderer shifts edges that aren't on whole units, so it isn't
 used for the logo. ImageMagick (`magick` or `convert`) is only used to render
 text with the TrueType fonts and to write the preview PNGs.
@@ -116,8 +118,16 @@ def _fill_rule(el, root):
     return "nonzero"
 
 
+def _half_units(shapes):
+    """True if any vertex sits on a half unit (x.5): such a logo is sampled on a
+    grid twice as fine, so its edges land between cells instead of on centres."""
+    return any(abs(v - int(v) - 0.5) < 1e-6
+               for polys, _ in shapes for poly in polys for pt in poly for v in pt)
+
+
 def load_logo(path):
-    """Return (grid_w, grid_h, rows) where rows[y][x] is True for filled cells."""
+    """Return (grid_w, grid_h, rows, sub): rows[y][x] is True for filled cells,
+    and each viewBox unit is SUB x SUB cells (1, or 2 for half-unit logos)."""
     root = ET.parse(path).getroot()
     vb = root.get("viewBox")
     if not vb:
@@ -129,16 +139,17 @@ def load_logo(path):
     if not paths:
         raise BuildError(f"{path}: no <path> element")
     shapes = [(parse_path(el.get("d", "")), _fill_rule(el, root)) for el in paths]
-    gw, gh = int(vb_w), int(vb_h)
+    sub = 2 if _half_units(shapes) else 1
+    gw, gh = int(vb_w) * sub, int(vb_h) * sub
     rows = []
     for gy in range(gh):
-        cy = min_y + gy + 0.5
+        cy = min_y + (gy + 0.5) / sub
         row = []
         for gx in range(gw):
-            cx = min_x + gx + 0.5
+            cx = min_x + (gx + 0.5) / sub
             row.append(any(_inside(cx, cy, polys, rule) for polys, rule in shapes))
         rows.append(row)
-    return gw, gh, rows
+    return gw, gh, rows, sub
 
 
 def _inside(x, y, polys, rule):
@@ -239,11 +250,22 @@ def tga_bytes(canvas):
     return header + bytes(body)
 
 
+def spans(n, size):
+    """Split n cells of SIZE pixels (may be fractional) into whole-pixel widths
+    whose total is n * SIZE rounded, spreading the remainder evenly."""
+    edges = [int(i * size + 0.5) for i in range(n + 1)]
+    return [b - a for a, b in zip(edges, edges[1:])]
+
+
 def scale_logo(rows, cell_w, cell_h):
+    """Blow the logo up to CELL_W x CELL_H screen pixels per cell. Sizes may be
+    fractional (aspect correction, half-unit grids); each cell then gets the
+    nearest whole number of pixels, so the total size stays exact."""
+    widths, heights = spans(len(rows[0]), cell_w), spans(len(rows), cell_h)
     out = []
-    for row in rows:
-        line = [on for on in row for _ in range(cell_w)]
-        out.extend([line] * cell_h)
+    for row, h in zip(rows, heights):
+        line = [on for on, w in zip(row, widths) for _ in range(w)]
+        out.extend([line] * h)
     return out
 
 
@@ -263,10 +285,12 @@ class Layout:
         self.safe_w = width - 2 * self.safe_x
         self.safe_h = height - 2 * self.safe_y
 
-    def logo_mask(self, rows, cell_h=None):
-        ch = cell_h or self.cell_h
-        cw = max(1, round(ch * self.widen))
-        return scale_logo(rows, cw, ch)
+    def logo_mask(self, rows, cell_h=None, sub=1):
+        """CELL_H is screen pixels per viewBox unit, vertically; a half-unit
+        logo (SUB 2) has two cells per unit. Widths are corrected by the pixel
+        aspect exactly (e.g. 6 * 9/8 = 6.75 px per unit)."""
+        ch = (cell_h or self.cell_h) / sub
+        return scale_logo(rows, ch * float(self.widen), ch)
 
 
 FOOTER_MARGIN = 0.1041667   # 240-MP's footer sits 50 px above the bottom of 480
@@ -286,7 +310,7 @@ def text_mask(layout, spec, im=None, max_width=None):
             raise BuildError(f"text too long for the screen: {spec['text']!r}")
 
 
-def render_screen(layout, logo_rows, palette, screen, lines=(), im=None):
+def render_screen(layout, logo_rows, palette, screen, lines=(), im=None, logo_sub=1):
     """Kiosk layout: logo, title and any extra lines centred; optional footer.
 
     SCREEN is themes.json's "screen" object (merged with the fallback's
@@ -305,7 +329,7 @@ def render_screen(layout, logo_rows, palette, screen, lines=(), im=None):
         footer_top = fy
 
     blocks = []
-    logo = layout.logo_mask(logo_rows, screen.get("logo_cell", layout.cell_h))
+    logo = layout.logo_mask(logo_rows, screen.get("logo_cell", layout.cell_h), logo_sub)
     blocks.append((logo, hex_rgb(palette["accent"]), 0))
     title = screen.get("title")
     specs = ([title] if title and title.get("text") else []) + list(lines)
@@ -345,7 +369,7 @@ def parse_aspect(text):
 
 def build(args):
     themes = json.loads(Path(args.themes).read_text())
-    gw, gh, logo_rows = load_logo(args.logo)
+    gw, gh, logo_rows, logo_sub = load_logo(args.logo)
     layout = Layout(args.width, args.height, args.pixel_aspect,
                     args.logo_cell or themes.get("screen", {}).get("logo_cell", 6))
     by_slug = {t["slug"]: t for t in themes["themes"]}
@@ -382,7 +406,7 @@ def build(args):
     }
     sums = []
     for slug, fname, name, palette, scr, lines in jobs:
-        canvas = render_screen(layout, logo_rows, palette, scr, lines, im)
+        canvas = render_screen(layout, logo_rows, palette, scr, lines, im, logo_sub)
         n = len(canvas.colours())
         if n > MAX_COLOURS:
             raise BuildError(f"{fname}: {n} colours, the limit is {MAX_COLOURS}")

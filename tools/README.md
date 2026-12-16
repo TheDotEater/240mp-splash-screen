@@ -20,7 +20,7 @@ Everything about the layout is in `themes/themes.json`:
 
 | Key | What it controls |
 |---|---|
-| `screen.logo_cell` | Logo size: screen pixels per logo pixel, vertically (6 makes the 44x24 logo 297x144) |
+| `screen.logo_cell` | Logo size: screen pixels per logo unit, vertically (6 makes the 44x24 logo 297x144). 240-MP's logo has edges on half units, so it's drawn with two cells per unit at the same size |
 | `screen.title` | The text under the logo ("240-MP"): `text`, `size` (pixels at 480 lines), `role` (palette colour), `space_before` |
 | `screen.footer` | The footer line, where 240-MP shows its key hints. Set `text` to `""` to hide it |
 | `default.lines` | The fallback's extra notice lines |

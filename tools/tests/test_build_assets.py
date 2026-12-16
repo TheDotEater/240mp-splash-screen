@@ -30,13 +30,15 @@ def svg(d, viewbox="0 0 4 2", rule="evenodd"):
 
 
 class Logo(unittest.TestCase):
-    def load(self, text):
+    def load(self, text, sub=1):
         with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False) as f:
             f.write(text)
         try:
-            return ba.load_logo(f.name)
+            w, h, rows, got_sub = ba.load_logo(f.name)
         finally:
             Path(f.name).unlink()
+        self.assertEqual(got_sub, sub)
+        return w, h, rows
 
     def test_square_with_hole_evenodd(self):
         w, h, rows = self.load(svg("M0 0 H4 V2 H0 Z M1 0 V1 H3 V0 Z"))
@@ -65,13 +67,27 @@ class Logo(unittest.TestCase):
         with self.assertRaises(ba.BuildError):
             self.load(svg("M0 0 H1 V1 Z", viewbox="0 0 4.5 2"))
 
-    def test_repo_logo_matches_placeholder_shape(self):
-        w, h, rows = ba.load_logo(ba.ROOT / "assets/logo.svg")
-        self.assertEqual((w, h), (44, 24))
-        self.assertFalse(any(rows[0]))                   # top row empty
-        self.assertEqual(sum(rows[2]), 34)               # top edge x 5..38
-        self.assertEqual(rows[10][4:8], [True, True, True, True])   # left side wall
-        self.assertFalse(any(rows[10][8:36]))            # screen is hollow
+    def test_half_unit_edges_use_a_finer_grid(self):
+        # A 0.5..1.5 square in a 2x2 viewBox: centred, so it needs half cells.
+        w, h, rows = self.load(svg("M0.5 0.5 H1.5 V1.5 H0.5 Z", viewbox="0 0 2 2"), sub=2)
+        self.assertEqual((w, h), (4, 4))
+        self.assertEqual(rows, [[False] * 4, [False, True, True, False],
+                                [False, True, True, False], [False] * 4])
+
+    def test_near_whole_edges_keep_the_unit_grid(self):
+        w, _, _ = self.load(svg("M1.535 0 H4 V2 H1.535 Z"), sub=1)
+        self.assertEqual(w, 4)
+
+    def test_repo_logo_is_240mps_and_centred(self):
+        # 240-MP's logo (assets/logo.svg): a solid 44x24 block with the cassette
+        # cut out, on half units, so it is sampled at 88x48.
+        w, h, rows, sub = ba.load_logo(ba.ROOT / "assets/logo.svg")
+        self.assertEqual((w, h, sub), (88, 48, 2))
+        self.assertTrue(all(rows[0]) and all(rows[-1]))  # solid top and bottom
+        cut = [y for y, row in enumerate(rows) if not all(row)]
+        self.assertEqual((cut[0], h - 1 - cut[-1]), (9, 9))   # cut-out centred vertically
+        cols = [x for x in range(w) if not all(row[x] for row in rows)]
+        self.assertEqual((cols[0], w - 1 - cols[-1]), (12, 12))  # and horizontally
 
 
 class Pieces(unittest.TestCase):
@@ -85,6 +101,20 @@ class Pieces(unittest.TestCase):
         self.assertEqual((layout.cell_w, layout.cell_h), (9, 8))
         m = layout.logo_mask([[True, False]])
         self.assertEqual((len(m[0]), len(m)), (18, 8))
+
+    def test_fractional_cells_keep_the_exact_size(self):
+        # 6 px per unit at 9/8 is 6.75 px wide: 44 units -> 297 px, not 44 * 7.
+        layout = ba.Layout(720, 480, Fraction(8, 9), 6)
+        m = layout.logo_mask([[True] * 44] * 24)
+        self.assertEqual((len(m[0]), len(m)), (297, 144))
+        # A half-unit logo (88x48 cells) comes out the same size.
+        m = layout.logo_mask([[True] * 88] * 48, sub=2)
+        self.assertEqual((len(m[0]), len(m)), (297, 144))
+
+    def test_spans_spread_the_remainder(self):
+        self.assertEqual(ba.spans(4, 3.375), [3, 4, 3, 4])
+        self.assertEqual(sum(ba.spans(88, 3.375)), 297)
+        self.assertEqual(ba.spans(3, 2), [2, 2, 2])
 
     def test_label_escaping(self):
         self.assertEqual(ba._label_text("100%"), "100%%")

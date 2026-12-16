@@ -97,4 +97,4 @@ Bundled fonts keep their own licenses (see [assets/fonts/README.md](assets/fonts
 - **VCR OSD Mono** by Riciery Santos Leal: "100% Free" per its [dafont listing](https://www.dafont.com/vcr-osd-mono.font).
 - **GNU Unifont**: SIL Open Font License 1.1.
 
-`assets/logo.svg` is a placeholder. 240-MP's logo is not included.
+The 240-MP logo (`assets/logo.svg`) belongs to the [240-MP](https://github.com/anthonycaccese/240-mp) project and is used with its maintainer's permission. It isn't covered by this project's licence.

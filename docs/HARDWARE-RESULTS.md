@@ -298,6 +298,11 @@ The real `240mp-*.tga` images were installed in `/lib/firmware`, with the genera
 - **Result:** `--status` said `installed (version 1.0.0-beta.1, since 2026-12-16T20:18:28+00:00)`, with the splash in `cmdline.txt`, our `config.txt` lines present, and no trial files left.
 - **Confirms the release path end to end:** the published `install.sh` fetched its own release by tag (`RELEASE_TAG`, D25), the checksum check passed, and the trial boot was promoted.
 
+## Pi 4, 2026-12-16: the real 240-MP logo
+
+- **Run:** a test build with 240-MP's logo (`make_release.py --allow-dirty`), installed over the published `v1.0.0-beta.1` by re-running the installer (the update path), then rebooted.
+- **Result:** looked good on the CRT. The logo is drawn on a half-unit grid (88x48 cells at the same size) so its cut-out stays centred.
+
 ## Still to test
 
 - **An HDMI config** (240-MP's "Option 2: HDMI") on the 3B+ and the Pi 4: future work, for when HDMI support is considered. So far only "HDMI plugged in alongside the composite config" was tried, on both.

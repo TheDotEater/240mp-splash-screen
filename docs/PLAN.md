@@ -42,7 +42,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | D13 | Output-profile question (NTSC/PAL/HDMI image sizes) is **deferred until test results** | One image per theme to start |
 | D14 | **GPL-3.0-or-later**, compatible with 240-MP's GPL-3.0 | Decided 2026-12-12. Source files get an `SPDX-License-Identifier: GPL-3.0-or-later` header. Bundled fonts keep their own licenses (D15). Reusing 240-MP's logo still needs the maintainer's OK (U10, D16) |
 | D15 | **Fonts:** VCR OSD Mono (primary) and GNU Unifont (fallback), the same fonts 240-MP uses. Bundled with their license files in `assets/fonts/` | Decided 2026-12-12. Rendering is build-time (D6), so the repo copy is the one actually used; fonts already on the device only matter if on-device rendering is added later (D8). **VCR OSD Mono licence, decided 2026-12-15:** rely on dafont's "100% Free" label, the only stated terms (no readme in the download, no licence in the font's metadata), as 240-MP does; recorded in `assets/fonts/LICENSE-vcr-osd-mono.txt`. The release tarball holds only rendered images, not the font |
-| D16 | **Stand-in logo** until the 240-MP maintainer approves reusing the real one (U10). It must match `logo.svg`'s format so swapping is a file replace: SVG, 44x24 viewBox, single solid `#ffffff` shape (recolored per theme) | Decided 2026-12-12. GPL-3.0 doesn't clearly cover the art. The user is sourcing the stand-in |
+| D16 | **Stand-in logo** until the 240-MP maintainer approves reusing the real one (U10). It must match `logo.svg`'s format so swapping is a file replace: SVG, 44x24 viewBox, single solid `#ffffff` shape (recolored per theme) | Decided 2026-12-12. GPL-3.0 doesn't clearly cover the art. The user is sourcing the stand-in. **Resolved 2026-12-16:** the maintainer allowed the real logo with a credit back to 240-MP (discussion #131). `assets/logo.svg` is now 240-MP's `assets/images/logo.svg`, unmodified. Its edges are on half units, so the build samples it on an 88x48 grid at the same size |
 | D17 | **Composite is the primary target; HDMI is a possible future goal** | Decided 2026-12-12. Hardware testing covers composite; the HDMI-only setup (240-MP's "Option 2" config) is deferred |
 | D18 | **Files on the Pi as in section 6.3:** the program and `themes.json` in `/opt/240mp-splash/`, settings in `/etc/240mp-splash/splash.conf`, state (last decision, initramfs manifest) in `/var/lib/240mp-splash/` | Decided 2026-12-13 |
 | D19 | **The installer finds the 240-MP data folder once** (`User=` and any `DATA_ROOT` from `240mp.service`) and writes it to `splash.conf` as `data_dir`. The helper reads only `splash.conf` | Decided 2026-12-13. The `.path` unit needs that fixed path anyway, so one source of truth keeps them in step |
@@ -106,7 +106,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
 | U12 | Raspberry Pi `tryboot` works on Pi 3B+ and Pi 4 and honours `cmdline=` in `tryboot.txt`, so a first splash boot can fall back automatically on power cycle. **Confirmed on Pi 3B+ 2026-12-12** (Rev 1.3, Trixie, kernel 6.18.60, firmware 2026-09-14): the `cmdline=` file named in `tryboot.txt` was used (hwtest `tryboot-check`). One-shot confirmed, and a power cycle out of a hang returns to the normal files. **Confirmed on the Pi 4 2026-12-15** (bootloader 2026-11-17): one-shot, and a power cycle out of a hang returns to the normal files | Brick-safe enablement |
 | U14 | The splash stays on screen until 240-MP starts. **False on Pi 3B+ 2026-12-12:** the logo disappears when `vc4` (fkms) replaces the firmware framebuffer, about 14 s after the kernel starts, roughly 15 s before 240-MP appears. **Workaround works:** a userspace service redraws the image on `vc4drmfb` (16 bpp) right after the handover (hwtest `serial-uart-redraw`); after a fix, the image is back 80 ms after the handover, with a subtle rolling flicker (probably the CRT re-syncing). **Pi 4 2026-12-15:** the same, with the handover at about 6.3 s and the redraw 40–90 ms after it | Whether Phase 1 alone looks finished |
 | U13 | Image size noticeably affects boot time. **Not for our images (2026-12-12):** all 9 flat-colour 720x480 TGAs add 20 KB to the compressed initramfs; no measurable boot-time change (an upstream report saw +3.4 s kernel time with 1080p) | Image dimensions |
-| U10 | 240-MP is **GPL-3.0** (only vs or-later unstated); no separate logo/trademark terms found. Whether to reuse the logo is still worth asking the maintainer | Public release readiness |
+| U10 | 240-MP is **GPL-3.0** (only vs or-later unstated); no separate logo/trademark terms found. Whether to reuse the logo is still worth asking the maintainer **Answered 2026-12-16:** the maintainer allowed using the logo with a simple credit back to 240-MP (discussion #131) | Public release readiness |
 
 ## 6. Phase 1 architecture
 
@@ -132,7 +132,7 @@ If the project never gets past Phase 1 (static, theme-aware image), that is stil
   themes/
     themes.json               theme display name -> slug, palette, output file
   assets/
-    logo.svg                  stand-in until logo permission (D16)
+    logo.svg                  240-MP's logo, used with permission (D16)
     fonts/                    VCR OSD Mono + Unifont and licenses (D15)
     fallback/                 default art source
   tools/
