@@ -25,7 +25,9 @@ bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/do
 
 This downloads the beta, checks it against its checksums, and runs the installer, which asks for your `sudo` password. Running the same command on a Pi with an earlier beta updates it.
 
-**Known issue in the beta:** with any theme other than Video 1, 240-MP itself shows a Video 1 flash while it starts. That's a 240-MP bug, not this add-on. A fix is proposed in [240-MP PR #327](https://github.com/anthonycaccese/240-MP/pull/327); it will go away once a 240-MP release includes it.
+**Known issues in the beta:**
+- **Video 1 flash:** with any theme other than Video 1, 240-MP versions before v2026.12.18 show a Video 1 flash while they start. That's a 240-MP bug, not this add-on. The fix ([240-MP PR #327](https://github.com/anthonycaccese/240-MP/pull/327)) is in [240-MP v2026.12.18](https://github.com/anthonycaccese/240-MP/releases/tag/v2026.12.18), so update 240-MP to that version or later to get rid of the flash.
+- **Reboot from 240-MP's menu hard-crashes the Pi:** 240-MP v2026.12.18 newly added a Reboot option to its quit menu ([240-MP PR #305](https://github.com/anthonycaccese/240-MP/pull/305)). Choosing it crashes the Pi, which then has to be unplugged and replugged. It still happens after uninstalling the splash screen (seen on a Raspberry Pi 3B+ and a Pi 4), but it hasn't been tested on a setup that never had the splash screen installed, so it's not yet known whether this is a 240-MP issue or a splash screen issue. Until that's sorted out, avoid 240-MP's Reboot option.
 
 ### Once v1.0.0 is released
 
@@ -59,7 +61,7 @@ Only needed to change the splash images or work on the add-on. A clone doesn't i
 - Raspberry Pi 3B+ and Raspberry Pi 4, composite (CRT) and HDMI output
   - **Tested:** both, on NTSC composite, using 240-MP's recommended composite `config.txt` (on the Pi 4 that's the `vc4-fkms-v3d` driver).
   - **Not yet tested:** HDMI setups (240-MP's HDMI `config.txt`), and the Pi 4 with the full KMS driver (`vc4-kms-v3d`).
-  - **HDMI cable plugged into a composite setup:** a Pi 3B+ switches everything to HDMI (the splash is small in the centre there); a Pi 4 stays on composite.
+  - **HDMI cable plugged into a composite setup:** a Pi 3B+ switches everything to HDMI (the splash is small in the center there); a Pi 4 stays on composite.
 - Raspberry Pi 5 and later: best effort
 
 ## Video standards: NTSC only for now
@@ -67,7 +69,7 @@ Only needed to change the splash images or work on the add-on. A clone doesn't i
 Only **NTSC composite** has been tested (on a Raspberry Pi 3B+ and a Raspberry Pi 4, with a CRT). **PAL is untested and may not work:** the splash could be missing, misplaced or the wrong shape on a PAL setup.
 
 **Are you in a PAL region? Testing help is welcome.** Please open an issue with the **Hardware or PAL test report** form. It asks for:
-- what you saw: did the splash appear, and was it centred and the right shape?
+- what you saw: did the splash appear, and was it centered and the right shape?
 - your Pi model;
 - your `config.txt` video settings (`sdtv_mode`, `sdtv_aspect`, overscan).
 
@@ -92,8 +94,8 @@ The boot-image mechanism (kernel `fullscreen_logo` and initramfs firmware) follo
 
 This project is licensed under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
 
+The 240-MP logo (`assets/logo.svg`) belongs to the [240-MP](https://github.com/anthonycaccese/240-mp) project and is used with its maintainer's permission. It isn't covered by this project's license.
+
 Bundled fonts keep their own licenses (see [assets/fonts/README.md](assets/fonts/README.md)):
 - **VCR OSD Mono** by Riciery Santos Leal: "100% Free" per its [dafont listing](https://www.dafont.com/vcr-osd-mono.font).
 - **GNU Unifont**: SIL Open Font License 1.1.
-
-The 240-MP logo (`assets/logo.svg`) belongs to the [240-MP](https://github.com/anthonycaccese/240-mp) project and is used with its maintainer's permission. It isn't covered by this project's licence.
