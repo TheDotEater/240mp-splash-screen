@@ -25,9 +25,9 @@ bash <(curl -fsSL https://github.com/TheDotEater/240mp-splash-screen/releases/do
 
 This downloads the beta, checks it against its checksums, and runs the installer, which asks for your `sudo` password. Running the same command on a Pi with an earlier beta updates it.
 
-**Known issues in the beta:**
+**Known issues and notes about 240-MP:**
 - **Video 1 flash:** with any theme other than Video 1, 240-MP versions before v2026.12.18 show a Video 1 flash while they start. That's a 240-MP bug, not this add-on. The fix ([240-MP PR #327](https://github.com/anthonycaccese/240-MP/pull/327)) is in [240-MP v2026.12.18](https://github.com/anthonycaccese/240-MP/releases/tag/v2026.12.18), so update 240-MP to that version or later to get rid of the flash.
-- **Reboot from 240-MP's menu hard-crashes the Pi:** 240-MP v2026.12.18 newly added a Reboot option to its quit menu ([240-MP PR #305](https://github.com/anthonycaccese/240-MP/pull/305)). Choosing it crashes the Pi, which then has to be unplugged and replugged. It still happens after uninstalling the splash screen (seen on a Raspberry Pi 3B+ and a Pi 4), but it hasn't been tested on a setup that never had the splash screen installed, so it's not yet known whether this is a 240-MP issue or a splash screen issue. Until that's sorted out, avoid 240-MP's Reboot option.
+- **Reboot from 240-MP's menu:** 240-MP v2026.12.18 adds a Reboot option to its quit menu ([240-MP PR #305](https://github.com/anthonycaccese/240-MP/pull/305)). **After updating 240-MP, re-run 240-MP's install script** to hook the option up, as its [release notes](https://github.com/anthonycaccese/240-MP/releases/tag/v2026.12.18) say (your 240-MP settings are kept). Without that re-run, choosing Reboot freezes the Pi until it's unplugged and replugged. Once 240-MP's install script has been re-run, Reboot works with the splash screen installed, whichever of the two was installed first (tested on a Raspberry Pi 3B+ and a Pi 4).
 
 ### Once v1.0.0 is released
 
