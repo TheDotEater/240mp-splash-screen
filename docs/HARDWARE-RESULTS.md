@@ -303,9 +303,67 @@ The real `240mp-*.tga` images were installed in `/lib/firmware`, with the genera
 - **Run:** a test build with 240-MP's logo (`make_release.py --allow-dirty`), installed over the published `v1.0.0-beta.1` by re-running the installer (the update path), then rebooted.
 - **Result:** looked good on the CRT. The logo is drawn on a half-unit grid (88x48 cells at the same size) so its cut-out stays centred.
 
+## Pi 3B+ and Pi 4, 2026-12-18: Reboot from 240-MP's menu
+
+- **240-MP v2026.12.18** added Reboot to its quit menu. It only works after **re-running 240-MP's install script**, as its release notes say; without that, the Pi froze, with or without the splash installed.
+- After the re-run, on both Pis (splash installed before or after the re-run), **menu Reboot worked as intended:** no console text on the way down or up, and the splash after the reboot.
+
+## Pi 3B+, 2026-12-22: HDMI with the kit (`hwtest/`, HDMI profiles)
+
+**Setup:**
+- Same Pi 3B+ (kernel `6.18.60+rpt-rpi-v8`), the splash uninstalled.
+- **TV:** Samsung UN48H6350 on HDMI, 1920x1080 at 60 Hz, picture settings at their defaults.
+- **Config:** the composite `config.txt` as the baseline. The `hdmi-*` profiles added `enable_uart=1`, `enable_tvout=0`, `hdmi_force_hotplug=1` and `display_auto_detect=1` (240-MP's Option 2 lines) to `tryboot.txt` for one boot.
+- **Images:** D (1920x1080) and E (1280x720), both with a square box to check the pixel shape, then the 9 real images built at 1920x1080 with square pixels.
+
+| Run | What was on screen | Boot (kernel + userspace) |
+|---|---|---|
+| hdmi-baseline (normal boot) | Boot text, no splash | 5.89 + 24.69 s |
+| hdmi-noredraw, D | D filled the screen, the box was square and the edge border was visible all round; **black after the handover** until 240-MP | 4.44 + 23.84 s |
+| hdmi-candidate, D | D, but **black after the handover** (see finding 3) | 4.43 + 24.25 s |
+| hdmi-candidate, E | E centered; came back after the handover, about 1–2 s of black | 4.37 + 24.06 s |
+| hdmi-candidate, real Video 1 (all 9 real images in the initramfs) | Splash, back after the handover; logo and text small (layout not yet scaled) | 4.67 + 24.27 s |
+| hdmi-candidate, real fallback (all 9 real images) | Same | 4.65 + 24.35 s |
+| retest: hdmi-candidate D ×3, E ×1 (framebuffer snapshots) | Back after the handover every time, until 240-MP | as above |
+
+**Findings:**
+1. **The splash draws on HDMI.** The firmware framebuffer and `vc4drmfb` are both 1920x1080 (`vc4drmfb` at 16 bpp, as on composite). The kernel draws the image unscaled and centered (U4). With `disable_overscan=1` and the TV's default settings, the whole image showed, with square pixels.
+2. **The handover is as on composite:** `vc4` starts with a black screen (the framebuffer read back as all zeros), and the redraw puts the image back about 0.25 s later. The TV re-syncs at that point, so by eye the gap is about 1–2 s, slightly longer than on composite.
+3. **One unexplained black screen:** in the first `hdmi-candidate` run with D, the image didn't seem to come back, although that run's redraw log matched the good runs exactly. Four retests, which read the framebuffer back at four points (after the handover, after the first and last redraws, and just before 240-MP), all came back, and the framebuffer held the splash from the first redraw until 240-MP. Not reproduced: 7 of 8 HDMI redraw runs were good, and the HDMI product test below was good on every boot. Possibly the TV re-sync, or an observation mix-up right after the no-redraw run.
+4. **E's surround** after the handover was its border color. The kit's redraw fills the area outside a smaller image with the image's corner pixel, which on E is the border. Real images have `surface` in the corners.
+5. **Boot time (U13):** all 9 1920x1080 images added 25 KB to the compressed initramfs (16,488,003 → 16,513,157 bytes) and about **0.25 s** of kernel time (2 runs each). That's why only the chosen output's images are installed (D26). Even with them, the kernel stage was about 1.2 s shorter than a normal boot (thanks to `quiet`).
+6. **Layout:** at the composite sizes, the logo was about 14% of the screen width. Scaling the layout by 2.25 keeps the CRT proportions (logo about 31% of the width); chosen for the HDMI set.
+
+## Pi 3B+, 2026-12-22: HDMI product test (240-MP's real Option 2 config)
+
+- **Config:** `config.txt` switched to Option 2: the composite lines (`enable_tvout`, `sdtv_mode`, `sdtv_aspect`) commented out, and `display_auto_detect=1` plus `hdmi_force_hotplug=1` added. The normal boot on the TV was checked first. Same TV as above.
+- **Install** (test build, `SPLASH_RELEASE_URL=file://…`): the output question suggested **HDMI** "(config.txt has hdmi_force_hotplug=1)"; Enter took it, and only the 9 HDMI images were installed. Trial boot promoted. `--status`: `installed`, `video output: HDMI`.
+- **Everyday use:**
+  - A theme change (Late Night) synced at once through the path unit.
+  - A normal reboot, Reboot from 240-MP's menu, and power off from 240-MP then on all showed the right splash, back after the handover, no text, and the logo at a good size.
+- **Back to composite:**
+  - Uninstalled, then restored the composite `config.txt`: composite worked, with the normal boot text, and the Late Night setting was kept.
+  - Reinstalling suggested **composite** "(config.txt has enable_tvout=1, sdtv_mode=0)" and installed the composite images. The composite boot was as before.
+
+## Pi 3B+, 2026-12-23: custom color schemes (composite)
+
+240-MP reads its custom scheme files only when it starts, so each step used a reboot. Note that `systemctl restart 240mp` powers the Pi off: 240-MP's `ExecStopPost` helper powers off for any exit other than its own menu choices.
+
+| Step | 240-MP | Splash |
+|---|---|---|
+| A: named scheme "Test Theme" in `custom_color_schemes.json`, selected | Test Theme colors | `240mp-video-1.tga`, "a custom scheme from custom_color_schemes.json" (path sync); Video 1 on reboot |
+| B: the file edited while selected | (read at the next start) | Path sync, still `video-1` |
+| C: a custom scheme named "Amber" (blue) | Replaces the built-in Amber in the list; blue | `240mp-video-1.tga`, **not** `240mp-amber.tga`; Video 1 on reboot |
+| D: the single `custom_color_scheme.json` ("Custom") | Custom colors | `240mp-video-1.tga` |
+| E: the named scheme's file removed while selected | Video 1 colors (unknown name) | **The branded fallback**, "unknown theme"; kept by decision D27 |
+| F: the `Custom` file removed while selected | Resets the setting to Video 1 on its next start | Path sync, `video-1`, `theme "Video 1"` |
+| G: back to Late Night, files removed | Late Night | Late Night splash |
+
+All as designed (D8, D27).
+
 ## Still to test
 
-- **An HDMI config** (240-MP's "Option 2: HDMI") on the 3B+ and the Pi 4: future work, for when HDMI support is considered. So far only "HDMI plugged in alongside the composite config" was tried, on both.
+- **HDMI on the Pi 4** with 240-MP's Option 2 config (passed on the 3B+ above): before v1.0.0.
 - **Full KMS on the Pi 4** (`vc4-kms-v3d,composite=1`): future work, not needed for the first release.
 - Optional: diagnose finding 13 (persistent journal, watch for a double boot).
 - What text `serial-tty3` showed, and where it came from.

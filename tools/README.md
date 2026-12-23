@@ -8,9 +8,14 @@ Runs on a development machine, not on the Pi. Needs Python 3 and ImageMagick (`s
 python3 tools/build_assets.py
 ```
 
-Writes:
-- `dist/splash/`: `240mp-<theme>.tga` for each 240-MP theme, plus `240mp-default.tga` (the fallback), along with `manifest.json` and `SHA256SUMS`.
-- `dist/preview/<theme>.png`: square-pixel previews of how each image looks on a 4:3 CRT.
+It builds two image sets with the same file names, one per video output (D26 in `docs/PLAN.md`):
+
+| Set | Size | Folder | Previews |
+|---|---|---|---|
+| Composite | 720x480, 8:9 pixels (NTSC at 4:3) | `dist/splash/` | `dist/preview/` |
+| HDMI | 1920x1080, square pixels, layout scaled by 2.25 | `dist/splash-hdmi/` | `dist/preview-hdmi/` |
+
+Each set has `240mp-<theme>.tga` for each 240-MP theme, plus `240mp-default.tga` (the fallback), along with `manifest.json` and `SHA256SUMS`. The previews are square-pixel PNGs of how each image looks on screen (for composite, on a 4:3 CRT). The installer installs only the set for the output the Pi uses.
 
 `dist/` is ignored by git.
 
@@ -21,19 +26,21 @@ Everything about the layout is in `themes/themes.json`:
 | Key | What it controls |
 |---|---|
 | `screen.logo_cell` | Logo size: screen pixels per logo unit, vertically (6 makes the 44x24 logo 297x144). 240-MP's logo has edges on half units, so it's drawn with two cells per unit at the same size |
-| `screen.title` | The text under the logo ("240-MP"): `text`, `size` (pixels at 480 lines), `role` (palette colour), `space_before` |
+| `screen.title` | The text under the logo ("240-MP"): `text`, `size` (pixels at 480 lines; the HDMI set multiplies sizes by 2.25), `role` (palette color), `space_before` |
 | `screen.footer` | The footer line, where 240-MP shows its key hints. Set `text` to `""` to hide it |
 | `default.lines` | The fallback's extra notice lines |
 | `default.screen` | The fallback's overrides of `screen`, e.g. its own footer |
-| `themes[].palette` | Colours, copied from 240-MP. Re-check them when 240-MP releases |
+| `themes[].palette` | Colors, copied from 240-MP. Re-check them when 240-MP releases |
 
-**After any edit to `themes.json` or `assets/logo.svg`, run `python3 tools/build_assets.py` again to refresh `dist/preview/`.** Then look at the previews. The build stops with an error if anything would run off the title-safe area or into the footer.
+**After any edit to `themes.json` or `assets/logo.svg`, run `python3 tools/build_assets.py` again to refresh `dist/preview/` and `dist/preview-hdmi/`.** Then look at the previews. The build stops with an error if anything would run off the title-safe area or into the footer.
 
 Useful options:
+- `--output composite` or `--output hdmi`: build only one set (the default is both).
 - `--only video-1 default`: build only some images.
 - `--no-preview`: skip the PNGs.
 - `--out DIR`: write somewhere other than `dist/`.
-- `--width 720 --height 576 --pixel-aspect 16:15`: PAL instead of NTSC. **Untested:** nobody on the project can test PAL, and the first release is NTSC-only (D21). See `docs/PLAN.md` section 9a for the plan and the call for PAL testers.
+- `--width`, `--height`, `--pixel-aspect` and `--scale` override a set's settings; they need `--output composite` or `--output hdmi`.
+- `--output composite --height 576 --pixel-aspect 16:15`: PAL instead of NTSC. **Untested:** nobody on the project can test PAL, and the first release is NTSC-only (D21). See `docs/PLAN.md` section 9a for the plan and the call for PAL testers.
 
 ### Testing the images on a Pi
 
@@ -56,7 +63,7 @@ The kernel can only show a `fullscreen_logo_name=` image that's in the initramfs
 
 This replaces the kit's `splashkit-` copies with the real names, so `image_prefix` comes out of `splash.conf`. The kit's own hook stays installed alongside, which is harmless.
 
-1. Build the images (`python3 tools/build_assets.py`). Copy `dist/splash/*.tga` and `hooks/240mp-splash-hook.sh` to the Pi. Then, in that folder:
+1. Build the images (`python3 tools/build_assets.py`). Copy `dist/splash/*.tga` (or `dist/splash-hdmi/*.tga` for HDMI) and `hooks/240mp-splash-hook.sh` to the Pi. Then, in that folder:
    ```
    sudo install -m 644 *.tga /lib/firmware/
    sudo install -m 755 240mp-splash-hook.sh /etc/initramfs-tools/hooks/240mp-splash
@@ -88,13 +95,13 @@ It writes the three assets of a GitHub release to `dist/release/`. Their names s
 | File | What it is |
 |---|---|
 | `install.sh` | The installer entry point, for `bash <(curl -fsSL …/install.sh)` |
-| `240mp-splash-screen.tar.gz` | Everything a Pi needs, in the layout the installer expects: `bin/`, `themes/`, `hooks/`, `systemd/`, and `dist/splash/` with the images and their `SHA256SUMS`. About 64 KB |
+| `240mp-splash-screen.tar.gz` | Everything a Pi needs, in the layout the installer expects: `bin/`, `themes/`, `hooks/`, `systemd/`, and `dist/splash/` and `dist/splash-hdmi/` with the two image sets and their `SHA256SUMS`. About 166 KB |
 | `SHA256SUMS` | Checksums of the two files above |
 
 **It refuses to build if:**
 - the `VERSION` file and the programs' `VERSION` constants disagree;
 - the hook doesn't match `themes.json`;
-- an image is missing, isn't a TGA, or doesn't match `dist/splash/SHA256SUMS`;
+- an image is missing, isn't a TGA, or doesn't match its set's `SHA256SUMS` (`dist/splash/` or `dist/splash-hdmi/`);
 - there are uncommitted changes. `--allow-dirty` overrides that, for test builds only.
 
 **The tarball is reproducible:** entries are sorted and owned by root, with fixed modes and the last commit's time. The same commit always gives the same bytes.
