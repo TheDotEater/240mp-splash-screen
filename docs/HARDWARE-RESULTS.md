@@ -361,9 +361,16 @@ The real `240mp-*.tga` images were installed in `/lib/firmware`, with the genera
 
 All as designed (D8, D27).
 
+## Pi 4, 2026-12-23: HDMI product test (240-MP's real Option 2 config)
+
+- **Setup:** the same Pi 4 (kernel `6.18.65+rpt-rpi-v8`), the TV on HDMI0. `config.txt` switched to Option 2: `enable_tvout=1`, `sdtv_mode` and `sdtv_aspect` commented out (on the Pi 4, `enable_tvout=1` selects composite), and `display_auto_detect=1` plus `hdmi_force_hotplug=1` added. Test build from `557f115`.
+- **The output question** ("1) Composite / 2) HDMI"), first test on hardware: it suggested **2** "(config.txt has hdmi_force_hotplug=1)". An invalid answer got "Please answer 1 or 2."; `2` and Enter both gave "Using HDMI."; three invalid answers stopped the install with nothing changed.
+- **Install:** asked to add `enable_uart=1` (answered yes; it went through the trial). Only the 9 HDMI images were installed, and the trial boot was promoted. `--status`: `installed`, `video output: HDMI`, our `config.txt` lines present.
+- **Everyday use** (theme change, reboots, Reboot from 240-MP's menu, power off and on), then back to composite: all as on the 3B+.
+
 ## Still to test
 
-- **HDMI on the Pi 4** with 240-MP's Option 2 config (passed on the 3B+ above): before v1.0.0.
+- **4K TVs on HDMI** (the Pi 4 may pick a 3840x2160 mode, where the 1080p image would be centered with a border).
 - **Full KMS on the Pi 4** (`vc4-kms-v3d,composite=1`): future work, not needed for the first release.
 - Optional: diagnose finding 13 (persistent journal, watch for a double boot).
 - What text `serial-tty3` showed, and where it came from.

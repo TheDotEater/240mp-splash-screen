@@ -345,7 +345,7 @@ Places where official 240-MP support would improve things:
 
 **Status 2026-12-15:** done for composite NTSC on both, using 240-MP's recommended `config.txt` (results in `docs/HARDWARE-RESULTS.md`). HDMI plugged in alongside the composite config was tried on both (the 3B+ switches to HDMI, the Pi 4 stays on composite). **Future work:** an HDMI config (240-MP's "Option 2: HDMI"), tested on both the 3B+ and the Pi 4 when HDMI support is considered (decided 2026-12-15). Also future work: the Pi 4 with the full KMS driver (`dtoverlay=vc4-kms-v3d,composite=1` plus a `video=Composite-1:…` cmdline entry). One user needed it when 240-MP's fkms config first gave no picture; it worked on a second try. With KMS the firmware may not drive composite before the kernel takes over, so the early splash may not show. Not needed for the first release.
 
-**Status 2026-12-23:** HDMI with 240-MP's real Option 2 config passed on the 3B+ (hwtest HDMI profiles, then the product: install, theme change, menu Reboot, power off/on, uninstall). The Pi 4 HDMI test runs before v1.0.0. Custom schemes (step 6) passed on the 3B+ on composite, see D27.
+**Status 2026-12-23:** HDMI with 240-MP's real Option 2 config passed on the 3B+ (hwtest HDMI profiles, then the product: install, theme change, menu Reboot, power off/on, uninstall). HDMI on the Pi 4 passed too (2026-12-23), including the 1/2 output question. Custom schemes (step 6) passed on the 3B+ on composite, see D27.
 
 For each of Pi 3B+ and Pi 4, on **composite NTSC** and **HDMI**:
 
