@@ -104,7 +104,7 @@ Watch for: splash A, a flicker at the handover (how long?), then splash A again 
 
 ### 5. U2, U4 and U13: switching images, placement and size
 
-Run `serial-uart-b` (should show B in amber) and `serial-uart-c` (should show the smaller C in green). In the questions, note centring, cropping (is the border visible all round?) and orientation ("TOP" should be top-left).
+Run `serial-uart-b` (should show B in amber) and `serial-uart-c` (should show the smaller C in green). In the questions, note centering, cropping (is the border visible all round?) and orientation ("TOP" should be top-left).
 
 If `serial-uart` didn't give a clean splash in step 4, skip this step. Tell me which profile worked best and I'll make B and C variants of it.
 
@@ -115,6 +115,8 @@ Run `serial-uart-loglevel4` and `serial-uart-quiet` (both expected to show no sp
 ### 7. Composite with HDMI plugged in
 
 Plug HDMI in and repeat `serial-uart` once. Note which screen shows what.
+
+For a real HDMI setup (240-MP's Option 2 config), see [HDMI tests](#hdmi-tests-240-mps-option-2-config) below.
 
 ### 8. Finish
 
@@ -163,6 +165,108 @@ To see the images from `tools/build_assets.py` on the CRT instead of the test im
 The splash doesn't have to match 240-MP's current theme for this test. Choosing the matching image automatically is the sync helper's job, which isn't built yet.
 
 All the images together add about 9 MB (uncompressed) to the initramfs. Compare the kernel boot time with earlier runs: it's a first data point for U13.
+
+## HDMI tests (240-MP's Option 2 config)
+
+These answer U1, U4, U13 and U14 for HDMI: does the splash fill a modern TV, what happens at the `vc4` handover, and does a full set of 1080p images slow the boot? The `hdmi-*` profiles add the HDMI lines from 240-MP's "Option 2: HDMI" config (`hdmi_force_hotplug=1`, `display_auto_detect=1`, plus `enable_tvout=0`) to the end of `tryboot.txt`, for one boot only. Your normal composite `config.txt` isn't touched.
+
+The kit has two HDMI test images: **D** (1920x1080, blue) fills a 1080p screen, and **E** (1280x720, amber) is smaller, to see where the kernel puts an image that doesn't fill the screen. Both have a box in the bottom-right corner that is exactly square in pixels. On a correctly set up TV it looks square.
+
+### Before you start
+
+- **Uninstall the splash screen** first, then reboot. Its services and cmdline settings would mix with the tests, so `preflight` and `setup` refuse to run while it's installed. You'll reinstall it at the end.
+
+  ```
+  sudo 240mp-splash-install --uninstall
+  sudo reboot
+  ```
+
+- **Connect the HDMI TV.** A Pi 3B+ uses HDMI whenever a screen is connected there, so composite will stay dark. The CRT can stay plugged in.
+- **Note your TV's picture-size setting** ("Just Scan", "Screen Fit", "Full Pixel", "16:9", ...), but leave it as it is for now. Most people won't change theirs, so the defaults are what we need to see.
+- Leave 240-MP's theme alone during the tests. The splash doesn't follow the theme while the product is uninstalled.
+
+### H1. On your computer: build real HDMI images and copy everything over
+
+The images are 1920x1080 with square pixels. They're renamed `hdmi-…` so they don't overwrite the composite images if those are still installed from earlier tests. They're the same images the HDMI install uses.
+
+```
+python3 tools/build_assets.py --output hdmi --out scratch/hdmi-build --no-preview
+mkdir -p scratch/hdmi-images
+for f in scratch/hdmi-build/splash-hdmi/*.tga; do cp "$f" "scratch/hdmi-images/hdmi-$(basename "$f")"; done
+scp -r hwtest pi@240mp.local:~/
+scp -r scratch/hdmi-images pi@240mp.local:~/splash-images-hdmi
+```
+
+### H2. On the Pi: set up and record an HDMI baseline
+
+`--new-baseline` adopts the boot files as they are now, after the uninstall. If an old backup from earlier tests is there, it's moved aside, so the tests never bring back old settings. **Don't run `restore` before this step**: that would write the old backup back.
+
+```
+cd ~/hwtest
+sudo ./splashkit.py setup --new-baseline
+sudo ./splashkit.py status
+sudo reboot
+# ...after it's back up:
+cd ~/hwtest && sudo ./splashkit.py collect --label hdmi-baseline
+```
+
+The baseline boot is a normal boot on the TV, with boot text and no splash. It records the TV's modes and the normal boot time. If `status` shows `tryboot confirmed: False` (for example because the kit was torn down earlier), first confirm tryboot as in [step 3 of the main procedure](#3-u12-does-tryboot-work): `try tryboot-check --reboot`, then `collect`, which should print "U12 PASS".
+
+### H3. The HDMI runs
+
+One run at a time: `try` with `--reboot`, watch the TV from power-on until 240-MP is running, then `collect` once the Pi is back up. Give runs of the same profile their own `--label`:
+
+```
+sudo ./splashkit.py try hdmi-noredraw --reboot
+# ...after it's back up:
+cd ~/hwtest && sudo ./splashkit.py collect
+
+sudo ./splashkit.py try hdmi-candidate --reboot
+# ...after it's back up:
+cd ~/hwtest && sudo ./splashkit.py collect
+
+sudo ./splashkit.py try hdmi-candidate --image splashkit-e.tga --reboot
+# ...after it's back up:
+cd ~/hwtest && sudo ./splashkit.py collect --label hdmi-candidate-e
+```
+
+The redraw saves read-backs of the framebuffer (after the handover, after the first and last redraws, and about 8 s later) to `/run/splashkit-redraw/`, and `collect` copies them to `fb-snapshots/` in the results. They show whether the image was really in the framebuffer when the screen looked black.
+
+What to watch for:
+- **When the splash appears** (seconds after power-on), and whether it fills the screen or has a border around it, and what color the border is.
+- **The edge:** is the thin border round the image visible on all four sides, or does the TV cut it off (overscan)?
+- **The square box:** does it look square?
+- **The handover**, about 15 s in. Does the TV go black, show "No signal" or a resolution banner, or re-sync? For how long? With `hdmi-noredraw`, what's left on screen afterwards? With `hdmi-candidate`, does the splash come back?
+- **Any text** at any point.
+
+Optional: `--image splashkit-a.tga` shows the 720x480 composite test image on HDMI, for a direct comparison with the earlier "HDMI plugged in" result.
+
+### H4. Real images and boot time
+
+Adding all 9 HDMI images grows the initramfs by about 56 MB before compression. This run shows whether that slows the boot (U13).
+
+```
+sudo ./splashkit.py setup --extra-images ~/splash-images-hdmi
+sudo ./splashkit.py try hdmi-candidate --image hdmi-240mp-video-1.tga --reboot
+# ...after it's back up:
+sudo ./splashkit.py collect
+```
+
+Try one or two other themes if you like, for example `hdmi-240mp-amber.tga` or `hdmi-240mp-default.tga`. `collect` saves the boot times (`systemd-analyze.txt`) and the initramfs size, so they can be compared with the runs in step H3.
+
+### H5. Finish and reinstall the splash
+
+```
+sudo ./splashkit.py teardown
+```
+
+This puts back the boot files adopted in step H2 and removes the test images, hook and redraw service. Copy the results to your computer:
+
+```
+scp 'pi@240mp.local:splashkit-results/*.tar.gz' scratch/
+```
+
+Then reinstall the splash screen with the install command from the main README, and reboot. Unplug HDMI again before going back to composite.
 
 ## Changing config.txt or cmdline.txt yourself
 

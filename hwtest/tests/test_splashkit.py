@@ -88,6 +88,18 @@ class Pure(unittest.TestCase):
         text = splashkit.build_tryboot(CONFIG + "[all]\nenable_uart=1\n", self.profiles["serial-only"])
         self.assertGreater(text.rindex("enable_uart=0"), text.rindex("enable_uart=1"))
 
+    def test_hdmi_profiles_add_option2_settings_last(self):
+        for pid in ("hdmi-noredraw", "hdmi-candidate"):
+            tail = splashkit.build_tryboot(CONFIG, self.profiles[pid]).split("# splashkit profile")[-1]
+            for line in ("hdmi_force_hotplug=1", "enable_tvout=0", "enable_uart=1"):
+                self.assertIn(line, tail, pid)
+            # enable_tvout=0 must come after the baseline's enable_tvout=1 to win.
+            text = splashkit.build_tryboot(CONFIG, self.profiles[pid])
+            self.assertGreater(text.rindex("enable_tvout=0"), text.rindex("enable_tvout=1"))
+        self.assertIn("fullscreen_logo_name=splashkit-d.tga", self.build("hdmi-noredraw"))
+        self.assertNotIn("splashkit.redraw=1", self.build("hdmi-noredraw"))
+        self.assertIn("splashkit.redraw=1", self.build("hdmi-candidate"))
+
     def test_markers(self):
         self.assertEqual(splashkit.cmdline_markers("a splashkit.profile=x splashkit.via=tryboot b"),
                          {"splashkit.profile": "x", "splashkit.via": "tryboot"})
@@ -136,6 +148,14 @@ class Commands(unittest.TestCase):
         self.assertIn("add_firmware", self.p.hook.read_text())
         self.assertIn("splashkit.redraw=1", self.p.redraw_unit.read_text())
         self.assertTrue((self.p.redraw_dir / "splashkit_redraw.py").exists())
+
+    def test_setup_refuses_while_product_installed(self):
+        self.p.product.parent.mkdir(parents=True)
+        self.p.product.write_text("")
+        code, out = self.cli("setup")
+        self.assertNotEqual(code, 0)
+        self.assertIn("--uninstall", out)
+        self.assertFalse(self.p.backup.exists())
 
     def test_setup_refuses_without_auto_initramfs(self):
         self.p.config.write_text("enable_tvout=1\n")
@@ -273,6 +293,17 @@ class Images(unittest.TestCase):
             self.assertEqual(len(data), 18 + w * h * 3)
             colours = {data[i:i + 3] for i in range(18, len(data), 3)}
             self.assertLessEqual(len(colours), 224, name)
+
+    def test_square_box_is_square(self):
+        letter, w, h, pal = make_test_tgas.IMAGES["splashkit-d.tga"]
+        rows = make_test_tgas.render(letter, w, h, make_test_tgas.PALETTES[pal], square=True).rows
+        fg = make_test_tgas.hex_rgb(make_test_tgas.PALETTES[pal]["accent"])
+        # The box's right edge is the rightmost accent column inside the title-safe area.
+        sx, sy = w // 10, h // 10
+        x = max(x for x in range(sx, w - sx) if rows[h - sy - h // 10][x] == fg)
+        col = [y for y in range(sy, h - sy) if rows[y][x] == fg]
+        row = [i for i in range(sx, w - sx) if rows[col[-1]][i] == fg]
+        self.assertEqual(col[-1] - col[0], row[-1] - row[0])
 
 
 if __name__ == "__main__":

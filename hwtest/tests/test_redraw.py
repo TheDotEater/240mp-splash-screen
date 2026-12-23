@@ -80,6 +80,7 @@ class Run(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         d = Path(self.tmp.name)
         self.fw, self.sysfs, self.fb, self.cmdline = d / "fw", d / "fb0", d / "dev-fb0", d / "cmdline"
+        self.snaps = d / "snaps"
         with redirect_stdout(io.StringIO()):
             make_test_tgas.main([str(self.fw)])
         write_sysfs(self.sysfs, "simple")
@@ -94,7 +95,8 @@ class Run(unittest.TestCase):
         with redirect_stdout(out):
             code = redraw.main(["--cmdline", str(self.cmdline), "--firmware", str(self.fw),
                                 "--sysfs", str(self.sysfs), "--fb", str(self.fb),
-                                "--repeat", "0.05", "--poll", "0.01", *extra])
+                                "--repeat", "0.05", "--poll", "0.01",
+                                "--snapshots", str(self.snaps), "--late-snapshot", "0.1", *extra])
         return code, out.getvalue()
 
     def test_waits_for_handover_then_draws(self):
@@ -117,6 +119,20 @@ class Run(unittest.TestCase):
         self.assertNotIn("converting now", out)
         w, h, bgr = redraw.read_tga(self.fw / "splashkit-a.tga")
         self.assertEqual(self.fb.read_bytes()[:720 * 2 * 480], redraw.to_fb(w, h, bgr, 720, 480, 1440, 16))
+
+    def test_snapshots_read_back_the_framebuffer(self):
+        threading.Timer(0.1, lambda: write_sysfs(self.sysfs, "vc4drmfb", bpp=16)).start()
+        code, out = self.run_redraw("--timeout", "5")
+        self.assertEqual(code, 0)
+        names = sorted(f.name for f in self.snaps.iterdir())
+        self.assertEqual(names, ["fb0-1-after-handover.raw", "fb0-2-after-first-redraw.raw",
+                                 "fb0-3-after-last-redraw.raw", "fb0-4-late-plus-0.1s.raw", "format.txt"])
+        self.assertEqual((self.snaps / "format.txt").read_text(), "720 480 16 1440\n")
+        frame = self.fb.read_bytes()[:720 * 2 * 480]
+        self.assertNotEqual((self.snaps / "fb0-1-after-handover.raw").read_bytes(), frame)
+        self.assertEqual((self.snaps / "fb0-4-late-plus-0.1s.raw").read_bytes(), frame)
+        self.assertIn("snapshot 1-after-handover: DIFFERENT from", out)
+        self.assertIn("snapshot 3-after-last-redraw: same as", out)
 
     def test_16bpp_pixel_values(self):
         frame = redraw.to_fb(1, 1, bytes((0x94, 0x00, 0x0A)), 1, 1, 2, 16)  # BGR of #0A0094

@@ -112,6 +112,7 @@ class Paths:
         self.state = root / "var/lib/splashkit/state.json"
         self.proc_cmdline = root / "proc/cmdline"
         self.model = root / "proc/device-tree/model"
+        self.product = root / "usr/local/bin/240mp-splash-install"
 
 
 def paths():
@@ -393,6 +394,10 @@ def cmd_preflight(args, p=None):
             ok(f"{tool} available")
         else:
             warn(f"{tool} not found")
+    if p.product.exists():
+        fail("the 240-MP splash screen itself is installed; its services and cmdline settings "
+             "would mix with the tests. Uninstall it first (sudo 240mp-splash-install --uninstall), "
+             "reboot, and reinstall it after the tests")
     if (p.root / "usr/bin/plymouth").exists():
         warn("plymouth is installed; reports say it stops the kernel splash")
     else:
@@ -587,8 +592,12 @@ def cmd_restore(args, p=None):
 OBSERVATION_QUESTIONS = [
     ("output", "Which output was the picture on (composite/hdmi)?"),
     ("hdmi_plugged", "Was an HDMI cable plugged in (y/n)?"),
-    ("splash", "Did a splash image appear (yes/no/partial)? Which letter (A/B/C)?"),
-    ("orientation", "Was it the right way up, centred, and was the edge border visible all round?"),
+    ("display", "HDMI only: which TV (make/model), and what resolution did it report, if any?"),
+    ("splash", "Did a splash image appear (yes/no/partial)? Which letter (A to E) or real image?"),
+    ("orientation", "Was it the right way up, centered, and was the edge border visible all round?"),
+    ("fill", "Did it fill the screen, or was there a border around it (what color)? "
+             "Same before and after the handover?"),
+    ("square", "Images D and E only: did the box in the bottom-right corner look square?"),
     ("text", "Any text over or after the splash? What, roughly?"),
     ("seconds_to_splash", "Roughly how many seconds from power-on to the splash?"),
     ("booted", "Did 240-MP start normally (y/n)? Any hang?"),
@@ -630,6 +639,15 @@ COLLECT_COMMANDS = {
     "plymouth.txt": ["dpkg-query", "-W", "plymouth"],
     "redraw.txt": ["journalctl", "-b", "-u", "splashkit-redraw", "--no-pager", "-o", "short-monotonic"],
     "fb0-format.txt": ["sh", "-c", "cd /sys/class/graphics/fb0 && grep . name virtual_size bits_per_pixel stride"],
+    # HDMI: which outputs are connected and which modes the TV offers.
+    "drm-connectors.txt": ["sh", "-c", "for d in /sys/class/drm/card*-*; do echo \"== $d\"; "
+                           "for f in status enabled dpms modes; do printf '%s: ' $f; "
+                           "tr '\\n' ' ' < $d/$f 2>/dev/null; echo; done; done"],
+    "edid.txt": ["sh", "-c", "for e in /sys/class/drm/card*-*/edid; do [ -s \"$e\" ] || continue; "
+                 "echo \"== $e\"; od -An -tx1 -v \"$e\"; done; true"],
+    "tvservice.txt": ["sh", "-c", "tvservice -s; tvservice -m CEA; tvservice -m DMT"],
+    "vcgencmd-config-str.txt": ["vcgencmd", "get_config", "str"],
+    "initramfs-size.txt": ["sh", "-c", "ls -l /boot/firmware/initramfs*"],
 }
 
 COLLECT_FILES = {
@@ -699,6 +717,11 @@ def cmd_collect(args, p=None):
                 (out / name).write_bytes(src.read_bytes())
             except OSError as e:
                 (out / name).write_text(f"[could not read: {e}]\n")
+    snaps = p.root / "run/splashkit-redraw"
+    if snaps.is_dir():
+        (out / "fb-snapshots").mkdir(exist_ok=True)
+        for f in sorted(snaps.iterdir()):
+            shutil.copy2(f, out / "fb-snapshots" / f.name)
     if not testing():
         for name, cmd in COLLECT_COMMANDS.items():
             (out / name).write_text(capture(cmd))
@@ -723,7 +746,7 @@ def cmd_collect(args, p=None):
     user = os.environ.get("SUDO_USER")
     if user and not testing():
         shutil.chown(out.parent, user, user)
-        for f in [out, tar, *out.iterdir()]:
+        for f in [out, tar, *out.rglob("*")]:
             shutil.chown(f, user, user)
     print(f"saved {out}\n      {tar}")
     return 0

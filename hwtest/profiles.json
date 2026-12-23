@@ -149,6 +149,30 @@
       },
       "config": ["enable_uart=1"],
       "expect": "Clean splash A; compare any text with serial-uart."
+    },
+    {
+      "id": "hdmi-noredraw",
+      "tests": ["U1", "U4", "U14"],
+      "risk": "may-hang",
+      "title": "HDMI (240-MP's Option 2 settings added for this boot): candidate settings WITHOUT the redraw, 1920x1080 splash D",
+      "cmdline": {
+        "remove": ["console=tty1", "quiet", "loglevel="],
+        "add": ["quiet", "systemd.show_status=false", "rd.systemd.show_status=false", "udev.log_level=3", "fullscreen_logo=1", "fullscreen_logo_name=splashkit-d.tga", "vt.global_cursor_default=0"]
+      },
+      "config": ["enable_uart=1", "enable_tvout=0", "hdmi_force_hotplug=1", "display_auto_detect=1"],
+      "expect": "Splash D on the HDMI TV from ~5 s. Nothing puts it back after the vc4 handover (~15 s): note what replaces it (black, text, the image staying) and whether the TV blinks or re-syncs."
+    },
+    {
+      "id": "hdmi-candidate",
+      "tests": ["U4", "U14"],
+      "risk": "may-hang",
+      "title": "HDMI (240-MP's Option 2 settings added for this boot): candidate settings with the redraw, 1920x1080 splash D",
+      "cmdline": {
+        "remove": ["console=tty1", "quiet", "loglevel="],
+        "add": ["quiet", "systemd.show_status=false", "rd.systemd.show_status=false", "udev.log_level=3", "fullscreen_logo=1", "fullscreen_logo_name=splashkit-d.tga", "vt.global_cursor_default=0", "splashkit.redraw=1"]
+      },
+      "config": ["enable_uart=1", "enable_tvout=0", "hdmi_force_hotplug=1", "display_auto_detect=1"],
+      "expect": "Splash D from ~5 s, a brief flicker at the handover, then D again until 240-MP. Use --image splashkit-e.tga for the 1280x720 image, or --image hdmi-240mp-video-1.tga for a real one."
     }
   ]
 }

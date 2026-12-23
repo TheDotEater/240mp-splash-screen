@@ -127,6 +127,10 @@ def main(argv=None):
     ap.add_argument("--repeat", default="0.05,0.15,0.3,0.5,1,2,4",
                     help="extra redraws, in seconds after the first one")
     ap.add_argument("--poll", default=0.02, type=float)
+    ap.add_argument("--snapshots", default="/run/splashkit-redraw", type=Path,
+                    help="save read-backs of the framebuffer here (empty string: don't)")
+    ap.add_argument("--late-snapshot", default=8.0, type=float,
+                    help="seconds after the first redraw for a last read-back, without drawing")
     args = ap.parse_args(argv)
 
     name = image_from_cmdline(args.cmdline.read_text())
@@ -177,11 +181,36 @@ def main(argv=None):
             f.write(frame)
         log(f"{label} drawn on {fb_w}x{fb_h} {bpp}bpp (stride {stride})")
 
+    def snapshot(label):
+        """Read the framebuffer back, so we can see what was really in it."""
+        if not str(args.snapshots) or str(args.snapshots) == ".":
+            return
+        try:
+            with open(args.fb, "rb") as f:
+                data = f.read(len(frame))
+            args.snapshots.mkdir(parents=True, exist_ok=True)
+            (args.snapshots / f"fb0-{label}.raw").write_bytes(data)
+            log(f"snapshot {label}: {'same as' if data == frame else 'DIFFERENT from'} the splash frame")
+        except OSError as e:
+            log(f"snapshot {label} failed: {e}")
+
+    if str(args.snapshots) and str(args.snapshots) != ".":
+        try:
+            args.snapshots.mkdir(parents=True, exist_ok=True)
+            (args.snapshots / "format.txt").write_text(f"{fb_w} {fb_h} {bpp} {stride}\n")
+        except OSError as e:
+            log(f"can't write snapshots: {e}")
+    snapshot("1-after-handover")
     draw("first redraw")
     start = time.monotonic()
+    snapshot("2-after-first-redraw")
     for t in (float(x) for x in args.repeat.split(",") if x.strip()):
         time.sleep(max(0.0, start + t - time.monotonic()))
         draw(f"redraw at +{t}s")
+    snapshot("3-after-last-redraw")
+    if args.late_snapshot > 0:
+        time.sleep(max(0.0, start + args.late_snapshot - time.monotonic()))
+        snapshot(f"4-late-plus-{args.late_snapshot:g}s")
     return 0
 
 
