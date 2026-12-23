@@ -367,6 +367,38 @@ def parse_aspect(text):
     return Fraction(int(m.group(1)), int(m.group(2)))
 
 
+def scale_spec(spec, factor):
+    """A copy of a text spec with its size and space_before multiplied by FACTOR."""
+    if not spec:
+        return spec
+    out = dict(spec)
+    for key in ("size", "space_before"):
+        if key in out:
+            out[key] = round(out[key] * factor)
+    return out
+
+
+def scale_screen(screen, factor):
+    """A copy of a "screen" object with the logo cell and text specs scaled."""
+    out = dict(screen)
+    if "logo_cell" in out:
+        out["logo_cell"] = out["logo_cell"] * factor
+    for key in ("title", "footer"):
+        if key in out:
+            out[key] = scale_spec(out[key], factor)
+    return out
+
+
+# Image sets, one per video output. themes.json sizes are for 480 lines; HDMI
+# scales them by 2.25 to keep the CRT proportions at 1080 lines.
+OUTPUTS = {
+    "composite": {"width": 720, "height": 480, "pixel_aspect": Fraction(8, 9), "scale": 1.0,
+                  "suffix": ""},
+    "hdmi": {"width": 1920, "height": 1080, "pixel_aspect": Fraction(1, 1), "scale": 2.25,
+             "suffix": "-hdmi"},
+}
+
+
 def build(args):
     themes = json.loads(Path(args.themes).read_text())
     gw, gh, logo_rows, logo_sub = load_logo(args.logo)
@@ -375,9 +407,12 @@ def build(args):
     by_slug = {t["slug"]: t for t in themes["themes"]}
     im = imagemagick()
 
+    scale = args.scale
     screen = dict(themes.get("screen", {}))
+    screen.setdefault("logo_cell", layout.cell_h)
     if args.logo_cell:
         screen["logo_cell"] = args.logo_cell
+    screen = scale_screen(screen, scale)
     jobs = []
     for t in themes["themes"]:
         jobs.append((t["slug"], t["file"], t["name"], t["palette"], screen, []))
@@ -385,19 +420,22 @@ def build(args):
     src = fb.get("palette_from")
     if src not in by_slug:
         raise BuildError(f"default.palette_from must name a theme slug, got {src!r}")
-    fb_screen = {**screen, **fb.get("screen", {})}
-    jobs.append((fb["slug"], fb["file"], "(fallback)", by_slug[src]["palette"], fb_screen, fb.get("lines", [])))
+    fb_screen = {**screen, **scale_screen(fb.get("screen", {}), scale)}
+    fb_lines = [scale_spec(l, scale) for l in fb.get("lines", [])]
+    jobs.append((fb["slug"], fb["file"], "(fallback)", by_slug[src]["palette"], fb_screen, fb_lines))
     if args.only:
         jobs = [j for j in jobs if j[0] in args.only]
         if not jobs:
             raise BuildError(f"no theme matches --only {args.only}")
 
     out = Path(args.out)
-    splash_dir, preview_dir = out / "splash", out / "preview"
+    suffix = OUTPUTS[args.output]["suffix"]
+    splash_dir, preview_dir = out / f"splash{suffix}", out / f"preview{suffix}"
     splash_dir.mkdir(parents=True, exist_ok=True)
     manifest = {
-        "format": {"width": layout.w, "height": layout.h, "bits": 24, "origin": "top-left",
+        "format": {"output": args.output, "width": layout.w, "height": layout.h, "bits": 24, "origin": "top-left",
                    "pixel_aspect": f"{layout.pa.numerator}:{layout.pa.denominator}",
+                   "scale": args.scale,
                    },
         "sources": {name: sha256(Path(p).read_bytes()) for name, p in
                     (("themes.json", args.themes), ("logo.svg", args.logo),
@@ -434,18 +472,36 @@ def main(argv=None):
     ap.add_argument("--themes", default=str(ROOT / "themes/themes.json"))
     ap.add_argument("--logo", default=str(ROOT / "assets/logo.svg"))
     ap.add_argument("--out", default=str(ROOT / "dist"))
-    ap.add_argument("--width", type=int, default=720)
-    ap.add_argument("--height", type=int, default=480)
-    ap.add_argument("--pixel-aspect", type=parse_aspect, default=Fraction(8, 9),
-                    help="displayed pixel width:height: 8:9 for NTSC 720x480 at 4:3 (default), "
-                         "16:15 for PAL 720x576 at 4:3, 1:1 for square pixels (HDMI)")
+    ap.add_argument("--output", choices=("all", *OUTPUTS), default="all",
+                    help="which image set to build: composite (720x480, 8:9 pixels) into "
+                         "OUT/splash, hdmi (1920x1080, square pixels, scale 2.25) into "
+                         "OUT/splash-hdmi, or all (default)")
+    ap.add_argument("--width", type=int, help="override the output's width")
+    ap.add_argument("--height", type=int, help="override the output's height")
+    ap.add_argument("--pixel-aspect", type=parse_aspect,
+                    help="override the displayed pixel width:height: 8:9 for NTSC 720x480 at "
+                         "4:3, 16:15 for PAL 720x576 at 4:3, 1:1 for square pixels (HDMI)")
     ap.add_argument("--logo-cell", type=int,
                     help="screen pixels per logo pixel, vertically; overrides themes.json screen.logo_cell")
+    ap.add_argument("--scale", type=float,
+                    help="override the output's scale: multiply the logo cell, text sizes and spacing (themes.json sizes are "
+                         "for 480 lines; e.g. 2.25 keeps the CRT proportions at 1080 lines)")
     ap.add_argument("--only", nargs="+", metavar="SLUG", help="build only these slugs")
     ap.add_argument("--no-preview", action="store_true")
     args = ap.parse_args(argv)
+    overrides = ("width", "height", "pixel_aspect", "scale")
+    if args.output == "all" and any(getattr(args, k) is not None for k in overrides):
+        ap.error("--width, --height, --pixel-aspect and --scale need --output composite or hdmi")
     try:
-        return build(args)
+        for name in (OUTPUTS if args.output == "all" else [args.output]):
+            one = argparse.Namespace(**vars(args))
+            one.output = name
+            for k in overrides:
+                if getattr(one, k) is None:
+                    setattr(one, k, OUTPUTS[name][k])
+            if build(one):
+                return 1
+        return 0
     except (BuildError, OSError, ET.ParseError) as e:
         print(f"build_assets: {e}", file=sys.stderr)
         return 1

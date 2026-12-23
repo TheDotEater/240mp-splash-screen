@@ -137,6 +137,22 @@ class Pieces(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_IM, "ImageMagick not installed")
+class Scale(unittest.TestCase):
+    def test_scale_screen(self):
+        screen = {"logo_cell": 6, "title": {"text": "T", "size": 48, "space_before": 20},
+                  "footer": {"text": "F", "size": 16}, "other": 1}
+        out = ba.scale_screen(screen, 2.25)
+        self.assertEqual(out["logo_cell"], 13.5)
+        self.assertEqual(out["title"], {"text": "T", "size": 108, "space_before": 45})
+        self.assertEqual(out["footer"], {"text": "F", "size": 36})
+        self.assertEqual(out["other"], 1)
+        self.assertEqual(screen["title"]["size"], 48)          # input untouched
+
+    def test_scale_one_is_identity(self):
+        screen = {"logo_cell": 6, "title": {"text": "T", "size": 48, "space_before": 20}, "footer": None}
+        self.assertEqual(ba.scale_screen(screen, 1.0), screen)
+
+
 class FullBuild(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

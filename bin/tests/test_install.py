@@ -119,6 +119,63 @@ class Pure(unittest.TestCase):
         self.assertIn("cmdline=240mp-splash-cmdline.txt\n", t)
 
 
+# 240-MP's INSTALL.md configs, trimmed to the lines that matter here.
+COMPOSITE_240MP = """auto_initramfs=1
+disable_splash=1
+disable_overscan=1
+dtparam=audio=on
+
+# Composite
+enable_tvout=1
+sdtv_mode=0      # 0 = NTSC, 2 = PAL
+sdtv_aspect=1    # 1 = 4:3
+
+[pi3+]
+dtoverlay=vc4-fkms-v3d,cma-256
+[all]
+"""
+HDMI_240MP = """auto_initramfs=1
+disable_splash=1
+disable_overscan=1
+
+# HDMI
+display_auto_detect=1
+hdmi_force_hotplug=1
+
+[pi3+]
+dtoverlay=vc4-fkms-v3d,cma-256
+[all]
+"""
+
+
+class Output(unittest.TestCase):
+    def test_detect(self):
+        cases = {
+            "240-MP composite": (COMPOSITE_240MP, "composite"),
+            "240-MP HDMI": (HDMI_240MP, "hdmi"),
+            "stock": (CONFIG, None),
+            "both": (COMPOSITE_240MP + "hdmi_force_hotplug=1\n", None),
+            "tvout off": ("enable_tvout=0\n", None),
+            "commented": ("#sdtv_mode=2\n# hdmi_force_hotplug=1\n", None),
+            "pal": ("sdtv_mode=2\n", "composite"),
+            "only under [pi4]": ("[pi4]\nenable_tvout=1\n", "composite"),
+        }
+        for name, (text, want) in cases.items():
+            with self.subTest(name):
+                got, why = inst.detect_output(text)
+                self.assertEqual(got, want, why)
+                self.assertTrue(why)
+
+    def test_source_picks_the_image_set(self):
+        src = inst.Source(REPO)
+        self.assertEqual(src.images, REPO / "dist/splash")
+        src.set_output("hdmi")
+        self.assertEqual(src.images, REPO / "dist/splash-hdmi")
+        custom = inst.Source(REPO, "/x")
+        custom.set_output("hdmi")
+        self.assertEqual(custom.images, Path("/x"))
+
+
 class FakePi(unittest.TestCase):
     """Stock Raspberry Pi OS with 240-MP installed (autostart as pi)."""
 
@@ -302,6 +359,69 @@ class Install(FakePi):
         code, out = self.main("--yes")
         self.assertEqual(code, 1)
         self.assertIn("doesn't match SHA256SUMS", out)
+
+
+class ChooseOutput(FakePi):
+    def output(self):
+        return inst.config_output(self.p)
+
+    def test_stock_defaults_to_composite(self):
+        code, out = self.main("--yes", "--no-reboot")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.output(), "composite")
+        self.assertIn("composite is the usual", out)
+        self.assertIn("composite (CRT) splash images", out)
+
+    def test_detected_from_config(self):
+        for config, want in ((COMPOSITE_240MP + "enable_uart=1\n", "composite"),
+                             (HDMI_240MP + "enable_uart=1\n", "hdmi")):
+            with self.subTest(want):
+                self.p.config.write_text(config)
+                code, out = self.main("--no-reboot")       # no terminal: takes the suggestion
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.output(), want)
+                self.assertIn("config.txt has", out)
+
+    def test_flag_wins(self):
+        self.p.config.write_text(COMPOSITE_240MP + "enable_uart=1\n")
+        code, out = self.main("--yes", "--no-reboot", "--output", "hdmi")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.output(), "hdmi")
+        self.assertIn("output = hdmi", self.p.conf.read_text())
+
+    def test_rerun_remembers_when_config_says_nothing(self):
+        self.main("--yes", "--no-reboot", "--output", "hdmi")
+        code, out = self.main("--yes", "--no-reboot")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.output(), "hdmi")
+        self.assertIn("the last install used it", out)
+
+    def test_prompt(self):
+        import sys
+        real_stdin = sys.stdin
+        for answers, want in ((["", ], "composite"), (["2"], "hdmi"), (["h", "2"], "hdmi"),
+                              (["1"], "composite"), (["HDMI"], "hdmi")):
+            with self.subTest(answers):
+                feed = iter(answers)
+                inst.input = lambda prompt: next(feed)
+                sys.stdin = type("TTY", (), {"isatty": lambda self: True})()
+                try:
+                    code, out = self.main("--no-reboot")
+                finally:
+                    sys.stdin = real_stdin
+                    del inst.input
+                # the config lines question isn't asked: stock CONFIG has both
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.output(), want)
+                self.assertIn("Which video output", out)
+                self.assertIn(f"Using {inst.OUTPUT_LABELS[want]}.", out)
+
+    def test_status_shows_output(self):
+        self.main("--yes", "--no-reboot", "--output", "hdmi")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            inst.main(["--status"])
+        self.assertIn("video output: HDMI", out.getvalue())
 
 
 class Trial(FakePi):

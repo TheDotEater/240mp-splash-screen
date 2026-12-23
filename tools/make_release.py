@@ -12,7 +12,8 @@ between versions, so .../releases/latest/download/<name> always works:
                                 with RELEASE_TAG set so it fetches this release
   240mp-splash-screen.tar.gz    what a Pi needs, in the layout the installer
                                 expects (bin/, themes/, hooks/, systemd/,
-                                dist/splash/ with the images and SHA256SUMS)
+                                dist/splash/ and dist/splash-hdmi/ with the
+                                composite and HDMI images and their SHA256SUMS)
   SHA256SUMS                    checksums of the two above
 
 Before building it checks that VERSION matches the programs, that the hook
@@ -58,6 +59,10 @@ def version(repo=REPO):
             raise ReleaseError(f"bin/{p} says VERSION {m.group(1) if m else '?'}, "
                                f"but the VERSION file says {v}")
     return v
+
+
+# The image sets in the release, one per video output (see build_assets.py).
+IMAGE_SETS = ("splash", "splash-hdmi")
 
 
 def image_names(repo=REPO):
@@ -118,17 +123,19 @@ def commit(repo=REPO):
         return "unknown"
 
 
-def entries(repo, images, names, image_sums):
-    """(path in the release, bytes, mode) for everything in the tarball."""
+def entries(repo, dist, names, image_sums):
+    """(path in the release, bytes, mode) for everything in the tarball.
+    IMAGE_SUMS maps each image set (e.g. "splash-hdmi") to its SHA256SUMS text."""
     out = []
     for rel in FILES:
         out.append((rel, (repo / rel).read_bytes(), 0o755 if rel in EXECUTABLE else 0o644))
     for unit in sorted((repo / "systemd").iterdir()):
         if unit.suffix in (".service", ".timer", ".in"):
             out.append((f"systemd/{unit.name}", unit.read_bytes(), 0o644))
-    for n in names:
-        out.append((f"dist/splash/{n}", (images / n).read_bytes(), 0o644))
-    out.append(("dist/splash/SHA256SUMS", image_sums.encode(), 0o644))
+    for d in IMAGE_SETS:
+        for n in names:
+            out.append((f"dist/{d}/{n}", (dist / d / n).read_bytes(), 0o644))
+        out.append((f"dist/{d}/SHA256SUMS", image_sums[d].encode(), 0o644))
     return sorted(out)
 
 
@@ -168,18 +175,18 @@ def build_tarball(items, top, mtime):
     return out.getvalue()
 
 
-def make_release(repo=REPO, images=None, out=None, allow_dirty=False):
-    images = Path(images) if images else repo / "dist/splash"
+def make_release(repo=REPO, dist=None, out=None, allow_dirty=False):
+    dist = Path(dist) if dist else repo / "dist"
     out = Path(out) if out else repo / "dist/release"
     v = version(repo)
     check_hook(repo)
     names = image_names(repo)
-    image_sums = check_images(images, names)
+    image_sums = {d: check_images(dist / d, names) for d in IMAGE_SETS}
     rev = commit(repo)
     if rev.endswith("-dirty") and not allow_dirty:
         raise ReleaseError("the working tree has uncommitted changes; commit first, "
                            "or pass --allow-dirty for a test build")
-    tar = build_tarball(entries(repo, images, names, image_sums), f"{NAME}-{v}",
+    tar = build_tarball(entries(repo, dist, names, image_sums), f"{NAME}-{v}",
                         source_date(repo))
     install = stamp_install(repo / "install.sh", v)
     out.mkdir(parents=True, exist_ok=True)
@@ -196,7 +203,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Build the release assets in dist/release/.")
     ap.add_argument("--build-images", action="store_true",
                     help="run tools/build_assets.py first (needs ImageMagick)")
-    ap.add_argument("--images", help="built images (default: dist/splash)")
+    ap.add_argument("--dist", help="folder holding the built splash/ and splash-hdmi/ "
+                                   "image sets (default: dist)")
     ap.add_argument("--out", help="output folder (default: dist/release)")
     ap.add_argument("--allow-dirty", action="store_true",
                     help="allow uncommitted changes (test builds only)")
@@ -205,7 +213,7 @@ def main(argv=None):
         if args.build_images:
             subprocess.run([sys.executable, str(REPO / "tools/build_assets.py"), "--no-preview"],
                            check=True)
-        v, rev, out = make_release(images=args.images, out=args.out,
+        v, rev, out = make_release(dist=args.dist, out=args.out,
                                    allow_dirty=args.allow_dirty)
     except (ReleaseError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
         print(f"make_release: {e}", file=sys.stderr)

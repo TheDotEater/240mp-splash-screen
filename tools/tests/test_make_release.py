@@ -45,9 +45,11 @@ class Release(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         d = Path(self.tmp.name)
-        self.images, self.out = d / "images", d / "release"
+        self.dist, self.out = d / "dist", d / "release"
+        self.images = self.dist / "splash"
         self.names = mr.image_names()
-        fake_images(self.images, self.names)
+        for sub in mr.IMAGE_SETS:
+            fake_images(self.dist / sub, self.names)
         os.environ["SOURCE_DATE_EPOCH"] = "1700000000"
 
     def tearDown(self):
@@ -55,7 +57,7 @@ class Release(unittest.TestCase):
         self.tmp.cleanup()
 
     def build(self, out=None):
-        return mr.make_release(images=self.images, out=out or self.out, allow_dirty=True)
+        return mr.make_release(dist=self.dist, out=out or self.out, allow_dirty=True)
 
     def members(self):
         with tarfile.open(self.out / mr.TARBALL) as tar:
@@ -91,7 +93,9 @@ class Release(unittest.TestCase):
         for rel in ["install.sh", "VERSION", "LICENSE", "bin/240mp-splash-install",
                     "hooks/240mp-splash-hook.sh", "systemd/240mp-splash-sync.path.in",
                     "systemd/240mp-splash-promote.service", "dist/splash/SHA256SUMS",
-                    *(f"dist/splash/{n}" for n in self.names)]:
+                    "dist/splash-hdmi/SHA256SUMS",
+                    *(f"dist/splash/{n}" for n in self.names),
+                    *(f"dist/splash-hdmi/{n}" for n in self.names)]:
             self.assertIn(f"{top}/{rel}", m)
         for name, info in m.items():
             self.assertTrue(name == top or name.startswith(top + "/"), name)
@@ -122,10 +126,12 @@ class Release(unittest.TestCase):
             "changed": lambda: (self.images / self.names[0]).write_bytes(TGA + b"other"),
             "no sums": lambda: (self.images / "SHA256SUMS").unlink(),
             "not tga": lambda: (self.images / self.names[0]).write_bytes(b"PNG..."),
+            "hdmi missing": lambda: (self.dist / "splash-hdmi" / self.names[0]).unlink(),
         }
         for name, break_it in cases.items():
             with self.subTest(name):
-                fake_images(self.images, self.names)
+                for sub in mr.IMAGE_SETS:
+                    fake_images(self.dist / sub, self.names)
                 break_it()
                 with self.assertRaises(mr.ReleaseError):
                     self.build()
@@ -137,8 +143,9 @@ class InstallScript(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         d = Path(self.tmp.name)
         self.release = d / "release"
-        fake_images(d / "images", mr.image_names())
-        mr.make_release(images=d / "images", out=self.release, allow_dirty=True)
+        for sub in mr.IMAGE_SETS:
+            fake_images(d / "dist" / sub, mr.image_names())
+        mr.make_release(dist=d / "dist", out=self.release, allow_dirty=True)
         self.script = d / "elsewhere" / "install.sh"      # not next to a repo: download mode
         self.script.parent.mkdir()
         shutil.copy(self.release / "install.sh", self.script)

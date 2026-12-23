@@ -22,6 +22,11 @@ enable_uart=1 (a serial console must remain once console=tty1 is removed, or
 the boot hangs: U11). If either is missing the installer asks before adding
 it (D23); --yes answers yes.
 
+The images come in two sets with the same names: composite (720x480) and
+HDMI (1920x1080). Only the set for the video output 240-MP uses is installed.
+The installer asks which one, suggesting one from config.txt; --output
+chooses it without asking. Re-running the installer can switch it.
+
 Python 3 standard library only. Set SPLASH_ROOT to run against a fake root.
 """
 import argparse
@@ -49,6 +54,10 @@ CONFIG_NEEDS = {
     "enable_uart": ("1", "the serial console must exist once console=tty1 is removed, "
                          "or the boot hangs (U11)"),
 }
+# Video outputs and where each one's image set is in the source folder. The
+# sets use the same file names; only the chosen one is installed.
+OUTPUTS = {"composite": "dist/splash", "hdmi": "dist/splash-hdmi"}
+OUTPUT_LABELS = {"composite": "composite (CRT)", "hdmi": "HDMI"}
 # cmdline tokens: what the splash needs (D2, hardware-tested "candidate" set).
 SPLASH_TOKENS = ["quiet", "systemd.show_status=false", "rd.systemd.show_status=false",
                  "udev.log_level=3", "fullscreen_logo=1", "fullscreen_logo_name=",
@@ -130,6 +139,35 @@ def run(cmd, capture=False, check=True, env=None):
         detail = f": {res.stderr.strip()}" if capture and res.stderr.strip() else ""
         raise InstallError(f"command failed ({res.returncode}): {' '.join(cmd)}{detail}")
     return res.stdout if capture else res.returncode
+
+
+def ask_output(default, why, args):
+    """Ask which video output 240-MP uses; Enter takes DEFAULT. --yes or no
+    terminal takes DEFAULT without asking."""
+    label = OUTPUT_LABELS[default]
+    if args.yes or not sys.stdin.isatty():
+        say(f"Video output: {label} ({why}; "
+            f"{'--yes' if args.yes else 'no terminal'}, so not asking; "
+            "--output composite|hdmi chooses)")
+        return default
+    say("\nWhich video output does 240-MP use?")
+    say("  1) Composite: a CRT TV")
+    say("  2) HDMI: a modern TV or monitor")
+    say(f"  Suggested: {label} ({why})")
+    numbers = {"composite": "1", "hdmi": "2"}
+    choices = {"1": "composite", "composite": "composite", "2": "hdmi", "hdmi": "hdmi"}
+    for _ in range(3):
+        try:
+            answer = input(f"Choose 1 or 2 [{numbers[default]}]: ").strip().lower()
+        except EOFError:
+            answer = ""
+        choice = default if not answer else choices.get(answer)
+        if choice:
+            say(f"  Using {OUTPUT_LABELS[choice]}.")
+            return choice
+        say("  Please answer 1 or 2.")
+    raise InstallError("no output chosen; nothing was changed. Re-run, or pass "
+                       "--output composite|hdmi")
 
 
 def ask(question, args):
@@ -253,6 +291,53 @@ def unconditional_value(text, name):
     return value
 
 
+def detect_output(text):
+    """(output, reason) suggested by config.txt, or (None, reason). Any section
+    counts: it's only a suggestion, and the user confirms it."""
+    found = {}
+    for line in text.splitlines():
+        s = line.split("#", 1)[0].strip()
+        if "=" in s and not s.startswith("["):
+            k, v = (x.strip() for x in s.split("=", 1))
+            found.setdefault(k, v)
+    composite = [f"{k}={found[k]}" for k in ("enable_tvout", "sdtv_mode")
+                 if k in found and not (k == "enable_tvout" and found[k] == "0")]
+    hdmi = [f"{k}={found[k]}" for k in ("hdmi_force_hotplug", "hdmi_group", "hdmi_mode")
+            if k in found and not (k == "hdmi_force_hotplug" and found[k] == "0")]
+    if composite and not hdmi:
+        return "composite", f"config.txt has {', '.join(composite)}"
+    if hdmi and not composite:
+        return "hdmi", f"config.txt has {', '.join(hdmi)}"
+    if composite and hdmi:
+        return None, f"config.txt has both composite ({', '.join(composite)}) and HDMI " \
+                     f"({', '.join(hdmi)}) settings"
+    return None, "config.txt has no composite or HDMI settings"
+
+
+def config_output(p):
+    """The output the last install chose, from splash.conf (None if unknown)."""
+    for line in (read_text(p.conf, "") or "").splitlines():
+        k, sep, v = line.partition("=")
+        if sep and k.strip() == "output" and v.strip() in OUTPUTS:
+            return v.strip()
+    return None
+
+
+def choose_output(p, args, config_text):
+    if args.output:
+        say(f"Video output: {OUTPUT_LABELS[args.output]} (--output)")
+        return args.output
+    detected, why = detect_output(config_text)
+    previous = config_output(p)
+    if detected:
+        default = detected
+    elif previous:
+        default, why = previous, f"{why}; the last install used it"
+    else:
+        default, why = "composite", f"{why}; composite is the usual 240-MP setup"
+    return ask_output(default, why, args)
+
+
 def config_needs(text):
     """config.txt lines the splash needs that aren't already set for every Pi."""
     return [f"{k}={v}" for k, (v, _) in CONFIG_NEEDS.items() if unconditional_value(text, k) != v]
@@ -366,13 +451,18 @@ def proc_cmdline(p):
 # ---------------------------------------------------------------------------
 
 class Source:
-    def __init__(self, root, images=None):
+    def __init__(self, root, images=None, output="composite"):
         self.root = Path(root)
         self.bin = self.root / "bin"
         self.themes = self.root / "themes/themes.json"
         self.hook = self.root / "hooks/240mp-splash-hook.sh"
         self.systemd = self.root / "systemd"
-        self.images = Path(images) if images else self.root / "dist/splash"
+        self.custom_images = Path(images) if images else None
+        self.set_output(output)
+
+    def set_output(self, output):
+        self.output = output
+        self.images = self.custom_images or self.root / OUTPUTS[output]
 
     def image_names(self):
         themes = json.loads(self.themes.read_text())
@@ -394,7 +484,7 @@ class Source:
             raise InstallError(
                 f"splash images missing from {self.images}: {', '.join(missing)}\n"
                 "  Build them on a computer with ImageMagick (python3 tools/build_assets.py) "
-                "and copy dist/splash here, or point --images at them.")
+                f"and copy {OUTPUTS[self.output]} here, or point --images at them.")
         for n in names:
             head = (self.images / n).read_bytes()[:18]
             if len(head) < 18 or head[2] != 2 or head[16] not in (24, 32):
@@ -492,13 +582,15 @@ def install_files(p, src, names, facts):
     write_atomic(p.conf, (
         "# Written by 240mp-splash-install; re-run the installer to change it.\n"
         f"# 240-MP's data folder (240-MP runs as {facts['user']}).\n"
-        f"data_dir = {facts['data_dir']}\n"))
-    say(f"  {p.conf} (data_dir = {facts['data_dir']})")
+        f"data_dir = {facts['data_dir']}\n"
+        "# The video output the images are made for (composite or hdmi).\n"
+        f"output = {facts['output']}\n"))
+    say(f"  {p.conf} (data_dir = {facts['data_dir']}, output = {facts['output']})")
     p.firmware.mkdir(parents=True, exist_ok=True)
     for n in names:
         shutil.copy2(src.images / n, p.firmware / n)
         os.chmod(p.firmware / n, 0o644)
-    say(f"  {len(names)} splash images -> {p.firmware}")
+    say(f"  {len(names)} {OUTPUT_LABELS[facts['output']]} splash images -> {p.firmware}")
     p.hook.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src.hook, p.hook)
     os.chmod(p.hook, 0o755)
@@ -601,7 +693,7 @@ def cmd_install(p, args):
         raise InstallError("run this from a copy of the repository (sudo ./install.sh), "
                            "or pass --source DIR")
     src = Source(src_root, args.images)
-    names = src.check()
+    src.check()                       # programs and units; images once the output is known
     facts, problems, warnings = preflight(p, args)
     say(f"240mp-splash-install {VERSION}")
     for w in warnings:
@@ -611,6 +703,10 @@ def cmd_install(p, args):
     say(f"  240-MP user: {facts['user']}, data folder: {facts['data_dir']}")
 
     config_text = p.config.read_text()
+    previous_output = config_output(p)
+    facts["output"] = choose_output(p, args, config_text)
+    src.set_output(facts["output"])
+    names = src.check()
     # block: what our config.txt block must hold (as if it weren't there yet);
     # missing: what isn't set at all right now, so must be asked about and trialled.
     block = config_needs(strip_block(config_text))
@@ -635,7 +731,9 @@ def cmd_install(p, args):
         save_state(p, state)
         run(["/usr/bin/python3", "-I", str(p.opt / "240mp-splash-sync")],
             env={"SPLASH_TRIGGER": "install"})
-        say("\nUpdated. The boot settings were already in place; no reboot needed.")
+        say("\nUpdated. The boot settings were already in place; no reboot needed."
+            + (f" The {OUTPUT_LABELS[facts['output']]} images show from the next boot."
+               if previous_output and previous_output != facts["output"] else ""))
         return 0
     stage_trial(p, args, block)
     return 0
@@ -719,6 +817,9 @@ def cmd_status(p, args):
         block = CONFIG_BEGIN in p.config.read_text()
         say(f"  our config.txt lines: {'yes' if block else 'none'}")
     say(f"  trial files: {'present' if p.trial_cmdline.exists() or ours(p.tryboot) else 'none'}")
+    out = config_output(p)
+    if out:
+        say(f"  video output: {OUTPUT_LABELS[out]} (re-run the installer with --output to change)")
     say("  splash choice: 240mp-splash-sync --status")
     return 0 if word in ("installed", "not installed") else 1
 
@@ -801,8 +902,12 @@ def main(argv=None):
     ap.add_argument("--no-reboot", action="store_true",
                     help="stage the trial boot but don't offer to reboot")
     ap.add_argument("--source", help="folder to install from (default: this repository)")
-    ap.add_argument("--images", help="folder with the built splash images "
-                                     "(default: SOURCE/dist/splash)")
+    ap.add_argument("--output", choices=tuple(OUTPUTS),
+                    help="the video output 240-MP uses (default: ask, suggesting one from "
+                         "config.txt)")
+    ap.add_argument("--images", help="folder with the built splash images for the chosen "
+                                     "output (default: SOURCE/dist/splash, or "
+                                     "SOURCE/dist/splash-hdmi for HDMI)")
     ap.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     args = ap.parse_args(argv)
     p = paths()

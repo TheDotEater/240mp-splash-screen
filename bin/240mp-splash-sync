@@ -22,6 +22,8 @@ How the image is picked (docs/PLAN.md sections 6.4 and 7):
 
 Settings come from /etc/240mp-splash/splash.conf (written by the installer):
   data_dir = /home/pi/.local/share/240-MP    240-MP's data folder (required)
+  output = composite                         composite or hdmi: which image set is
+                                             installed (shown by --status only)
   image_prefix =                            for testing with hwtest/ only
 
 Python 3 standard library only. Set SPLASH_ROOT to run against a fake root.
@@ -566,6 +568,8 @@ def show_status(p, out=print):
         conf = load_conf(p)
         prefix = conf.get("image_prefix", "")
         out(f"  240-MP data folder: {conf['data_dir']}")
+        if conf.get("output"):
+            out(f"  video output: {conf['output']} (the installer's choice; re-run it to change)")
         themes = load_themes(p)
         decision = choose(p, conf, themes)
         out(f"  a sync now would pick {prefix + decision['image']}: {decision['reason']}")
