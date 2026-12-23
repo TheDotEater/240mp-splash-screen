@@ -41,7 +41,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "1.0.0-beta.2"
+VERSION = "1.0.0"
 TRIAL = "240mp_splash.trial"
 TRIAL_CMDLINE = "240mp-splash-cmdline.txt"
 OURS = "# 240mp-splash-screen"
